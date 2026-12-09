@@ -1,25 +1,39 @@
-# Python
-__pycache__/
-*.py[cod]
+
+# Python environments
+zyrax_env/
 .venv/
 venv/
+env/
 
-# Environment
-.env
-.env.*
+# Python cache and compiled files
+__pycache__/
+*.py[cod]
+*$py.class
+
+# Local AI model assets
+assets/whisper/
+assets/piper/
 
 # Logs and runtime data
 *.log
-*.pid
-*.db
-*.sqlite3
+logs/
+tmp/
+temp/
 
-# IDE
+# Environment variables and secrets
+.env
+.env.*
+!.env.example
+
+# IDE and editor files
 .vscode/
 .idea/
 
-# OS
+# OS files
 .DS_Store
 Thumbs.db
 
-zyrax_env/
+# Test and coverage artifacts
+.pytest_cache/
+.coverage
+htmlcov/
