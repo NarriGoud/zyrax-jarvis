@@ -56,11 +56,14 @@ class InputAudioGateProcessor(FrameProcessor):
         await self.push_frame(frame, direction)
 
 
-def build_pipeline(latency: LatencyTracker):
+def build_pipeline(latency: LatencyTracker, session=None):
     """Build the ZYRAX voice gateway Pipecat pipeline.
 
     Returns (pipeline, transport, piper_tts, whisper_stt) so the caller
     can wire the runner and access individual components.
+
+    ``session`` is an optional ZYRAX Core Session (Pi RPC backend). When
+    provided, the Pi boundary forwards transcriptions to Pi instead of echoing.
     """
     piper_tts = PiperTTSService(latency=latency)
     transport = LocalAudioTransport(
@@ -87,7 +90,7 @@ def build_pipeline(latency: LatencyTracker):
 
     input_gate = InputAudioGateProcessor()
     whisper_stt = WhisperSTTService(latency=latency, sample_rate=16000)
-    pi_boundary = PiBoundaryProcessor()
+    pi_boundary = PiBoundaryProcessor(session=session)
 
     pipeline = Pipeline(
         [

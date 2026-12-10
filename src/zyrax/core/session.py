@@ -118,6 +118,7 @@ class Session:
         input_channel: str = "text",
         timeout: float = 120.0,
         streaming_behavior: Optional[str] = None,
+        on_text_delta: Optional[Callable[[str], None]] = None,
     ) -> RequestResult:
         """Submit a prompt and wait for the execution to settle."""
 
@@ -151,7 +152,7 @@ class Session:
             self._request_id = request_id
 
             # One collector owns the complete execution lifecycle.
-            collector = _EventCollector()
+            collector = _EventCollector(on_delta=on_text_delta)
             self._collector = collector
             unsubscribe = self.client.on_event(collector.on_event)
 
@@ -298,6 +299,9 @@ class Session:
             collector = self._collector
 
         if collector is None:
+            with self._state_lock:
+                if self.state != self.CLOSED:
+                    self.state = self.FAILED
             return {
                 "session_id": self.session_id,
                 "request_id": request_id,
@@ -325,11 +329,9 @@ class Session:
 
             aborted = collected["aborted"]
 
-            confirmed = (
-                abort_success
-                and settled
-                and aborted
-            )
+            # A settled event alone may describe ordinary completion racing
+            # with the abort request. Require Pi's explicit aborted marker too.
+            confirmed = abort_success and settled and aborted
 
             # A cancelled turn can leave its unfinished task in Pi's conversation
             # history. Once cancellation is confirmed and the agent is settled,
@@ -360,6 +362,12 @@ class Session:
                     with self._state_lock:
                         if self.state == self.SETTLING:
                             self.state = self.IDLE if self.client.is_running else self.FAILED
+            else:
+                # Without explicit abort confirmation, do not reuse a session
+                # whose agent execution state is uncertain.
+                with self._state_lock:
+                    if self.state != self.CLOSED:
+                        self.state = self.FAILED
 
             self.logger.info(
                 "cancellation_completed" if confirmed else "cancellation_unconfirmed",
@@ -393,6 +401,9 @@ class Session:
             }
 
         except PiRpcError as exc:
+            with self._state_lock:
+                if self.state != self.CLOSED:
+                    self.state = self.FAILED
             self.logger.error(
                 "cancellation_failed",
                 data={
@@ -436,7 +447,7 @@ class Session:
 class _EventCollector:
     """Accumulates Pi session events during one execution."""
 
-    def __init__(self) -> None:
+    def __init__(self, on_delta: Optional[Callable[[str], None]] = None) -> None:
         self.events: List[Dict[str, Any]] = []
         self.final_text = ""
         self._text_blocks: Dict[int, str] = {}
@@ -444,6 +455,7 @@ class _EventCollector:
         self.error: Optional[str] = None
         self._settled = threading.Event()
         self._lock = threading.Lock()
+        self._on_delta = on_delta
 
     def on_event(self, record: Dict[str, Any]) -> None:
         rtype = record.get("type")
@@ -490,6 +502,12 @@ class _EventCollector:
                 delta = event.get("delta", "")
                 if isinstance(delta, str):
                     self._text_blocks[index] = self._text_blocks.get(index, "") + delta
+                    if self._on_delta:
+                        # Callback runs on Pi's reader thread; keep it non-blocking.
+                        try:
+                            self._on_delta(delta)
+                        except Exception:
+                            pass
             else:
                 # text_end carries the complete block, so replace its deltas.
                 content = event.get("content")

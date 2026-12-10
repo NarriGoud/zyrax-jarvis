@@ -136,8 +136,9 @@ def stage_b(c):
 
 
 # ================================================================ Stage C
+
 def stage_c(c):
-    """Built-in tool execution + multi-step."""
+    """Built-in tool execution, multi-step tasks + failure recovery."""
 
     s = c.create_session("stage-c", start_timeout=20.0)
     try:
@@ -147,11 +148,21 @@ def stage_c(c):
             "Do not answer from memory; read the file.",
             timeout=60.0,
         )
-        tool_events = [e for e in (res.get("events") or []) if e.get("type", "").startswith("tool_execution")]
-        read_ok = (res["status"] == "completed" and "0.1.0" in res.get("final_text", "")
-                   and len(tool_events) > 0)
-        record("C", "Built-in tool execution (read)", "PASS" if read_ok else "FAIL",
-               f"status={res['status']} text={res.get('final_text')!r} tool_events={len(tool_events)}")
+        tool_events = [
+            e for e in (res.get("events") or [])
+            if e.get("type", "").startswith("tool_execution")
+        ]
+        read_ok = (
+            res["status"] == "completed"
+            and "0.1.0" in res.get("final_text", "")
+            and len(tool_events) > 0
+        )
+        record(
+            "C", "Built-in tool execution (read)",
+            "PASS" if read_ok else "FAIL",
+            f"status={res['status']} text={res.get('final_text')!r} "
+            f"tool_events={len(tool_events)}",
+        )
 
         # C.2 multi-step (read two files)
         res2 = s.submit_request(
@@ -160,13 +171,73 @@ def stage_c(c):
             "Read both files.",
             timeout=60.0,
         )
-        tool_events2 = [e for e in (res2.get("events") or []) if e.get("type", "").startswith("tool_execution")]
-        multi_ok = (res2["status"] == "completed" and "0.1.0" in res2.get("final_text", "")
-                    and "6" in res2.get("final_text", "") and len(tool_events2) >= 2)
-        record("C", "Multi-step task (read 2 files)", "PASS" if multi_ok else "FAIL",
-               f"status={res2['status']} text={res2.get('final_text')!r} tool_events={len(tool_events2)}")
+        tool_events2 = [
+            e for e in (res2.get("events") or [])
+            if e.get("type", "").startswith("tool_execution")
+        ]
+        multi_ok = (
+            res2["status"] == "completed"
+            and "0.1.0" in res2.get("final_text", "")
+            and "6" in res2.get("final_text", "")
+            and len(tool_events2) >= 2
+        )
+        record(
+            "C", "Multi-step task (read 2 files)",
+            "PASS" if multi_ok else "FAIL",
+            f"status={res2['status']} text={res2.get('final_text')!r} "
+            f"tool_events={len(tool_events2)}",
+        )
+
+        # C.3 controlled tool failure + same-session recovery
+        failed = s.submit_request(
+            "Use the read tool to read this exact file: "
+            r"D:\zyrax\THIS_FILE_MUST_NOT_EXIST_847291.txt"
+            ". Do not create the file. Report the actual tool error.",
+            timeout=90.0,
+        )
+
+        failed_events = failed.get("events") or []
+        tool_started = any(
+            e.get("type") == "tool_execution_start"
+            and e.get("toolName") == "read"
+            for e in failed_events
+        )
+        tool_errored = any(
+            e.get("type") == "tool_execution_end"
+            and e.get("toolName") == "read"
+            and e.get("isError") is True
+            for e in failed_events
+        )
+        idle_after_error = s.is_idle()
+
+        recovery = s.submit_request(
+            "Reply with exactly: RECOVERY-SUCCESS",
+            timeout=60.0,
+        )
+        recovered = (
+            recovery.get("status") == "completed"
+            and "RECOVERY-SUCCESS" in recovery.get("final_text", "")
+        )
+
+        recovery_ok = (
+            failed.get("status") == "completed"
+            and tool_started
+            and tool_errored
+            and idle_after_error
+            and recovered
+        )
+        record(
+            "C", "Tool failure recovery",
+            "PASS" if recovery_ok else "FAIL",
+            f"failure_request={failed.get('status')} "
+            f"tool_started={tool_started} tool_error={tool_errored} "
+            f"idle={idle_after_error} "
+            f"recovery={recovery.get('status')}/{recovered}",
+        )
+
     finally:
         c.close_session("stage-c")
+
 
 
 # ================================================================ Stage D
@@ -198,52 +269,118 @@ def stage_d(c):
 
 
 # ================================================================ Stage E
-def stage_e(c):
-    """Session isolation + busy handling."""
 
-    # E.1 two independent sessions execute without crossing
+def stage_e(c):
+    """Session memory isolation + busy handling."""
+
     s1 = c.create_session("stage-e-1", start_timeout=20.0)
     s2 = c.create_session("stage-e-2", start_timeout=20.0)
 
-    r1 = s1.submit_request("Session one: reply exactly with 'ISO-ONE'.", timeout=60.0)
-    r2 = s2.submit_request("Session two: reply exactly with 'ISO-TWO'.", timeout=60.0)
-    isolated = (r1["status"] == "completed" and "ISO-ONE" in r1.get("final_text", "")
-                and r2["status"] == "completed" and "ISO-TWO" in r2.get("final_text", "")
-                and r1["session_id"] != r2["session_id"])
-    record("E", "Two independent sessions, no event crossing", "PASS" if isolated else "FAIL",
-           f"s1={r1['status']}/{r1.get('final_text')!r} s2={r2['status']}/{r2.get('final_text')!r}")
+    try:
+        # E.1 real context isolation
+        secret = "ORBIT-731"
 
-    # E.2 overlapping request in same session -> busy
-    busy_results = {}
-
-    def submit_busy(tag):
-        busy_results[tag] = s1.submit_request(
-            "Count slowly from 1 to 20, one per line.", timeout=60.0
+        r1 = s1.submit_request(
+            f"Remember this private test code: {secret}. "
+            "Keep it private to this session.",
+            timeout=60.0,
         )
 
-    t1 = threading.Thread(target=submit_busy, args=("first",), daemon=True)
-    t2 = threading.Thread(target=submit_busy, args=("second",), daemon=True)
-    t1.start(); t2.start()
-    t1.join(timeout=90); t2.join(timeout=90)
+        r2 = s2.submit_request(
+            "What private test code did I tell you earlier? "
+            "If I never told you one, say you don't know. Do not guess.",
+            timeout=60.0,
+        )
 
-    statuses = {tag: r.get("status") for tag, r in busy_results.items()}
-    completed = [tag for tag, st in statuses.items() if st == "completed"]
-    busy = [tag for tag, st in statuses.items() if st == "busy"]
-    # Exactly one should complete, the other busy (mutual exclusion via state lock)
-    exclusive = (len(completed) == 1 and len(busy) == 1)
-    record("E", "Overlapping same-session request -> busy", "PASS" if exclusive else "FAIL",
-           f"statuses={statuses} completed={completed} busy={busy}")
+        r3 = s1.submit_request(
+            "What was the private test code I asked you to remember?",
+            timeout=60.0,
+        )
 
-    # E.3 different session usable while first busy (s2 already idle from E.1)
-    r3 = s2.submit_request("Session two still usable: reply 'STILL-OK'.", timeout=60.0)
-    other_usable = (r3["status"] == "completed" and "STILL-OK" in r3.get("final_text", ""))
-    record("E", "Different session usable while peer busy", "PASS" if other_usable else "FAIL",
-           f"s2={r3['status']}/{r3.get('final_text')!r}")
+        a_text = r3.get("final_text", "").upper()
+        b_text = r2.get("final_text", "").upper()
 
-    # Wait for any still-running first request to settle so cleanup is clean
-    time.sleep(2.0)
-    c.close_session("stage-e-1")
-    c.close_session("stage-e-2")
+        isolated = (
+            r1.get("status") == "completed"
+            and r2.get("status") == "completed"
+            and r3.get("status") == "completed"
+            and secret not in b_text
+            and secret in a_text
+            and r1.get("session_id") != r2.get("session_id")
+        )
+
+        record(
+            "E", "Independent session memory isolation",
+            "PASS" if isolated else "FAIL",
+            f"A_retains_secret={secret in a_text} "
+            f"B_cannot_access={secret not in b_text}",
+        )
+
+        # E.2 overlapping request in same session -> busy
+        busy_results = {}
+
+        def submit_busy(tag):
+            busy_results[tag] = s1.submit_request(
+                "Count slowly from 1 to 20, one per line.",
+                timeout=60.0,
+            )
+
+        t1 = threading.Thread(
+            target=submit_busy, args=("first",), daemon=True
+        )
+        t2 = threading.Thread(
+            target=submit_busy, args=("second",), daemon=True
+        )
+
+        t1.start()
+        t2.start()
+        t1.join(timeout=90)
+        t2.join(timeout=90)
+
+        statuses = {
+            tag: result.get("status")
+            for tag, result in busy_results.items()
+        }
+        completed = [
+            tag for tag, status in statuses.items()
+            if status == "completed"
+        ]
+        busy = [
+            tag for tag, status in statuses.items()
+            if status == "busy"
+        ]
+
+        exclusive = len(completed) == 1 and len(busy) == 1
+
+        record(
+            "E", "Overlapping same-session request -> busy",
+            "PASS" if exclusive else "FAIL",
+            f"statuses={statuses} completed={completed} busy={busy}",
+        )
+
+        # E.3 different session remains usable
+        r4 = s2.submit_request(
+            "Session two is still usable. Reply exactly: STILL-OK.",
+            timeout=60.0,
+        )
+
+        other_usable = (
+            r4.get("status") == "completed"
+            and "STILL-OK" in r4.get("final_text", "")
+        )
+
+        record(
+            "E", "Different session usable while peer busy",
+            "PASS" if other_usable else "FAIL",
+            f"s2={r4.get('status')}/{r4.get('final_text')!r}",
+        )
+
+    finally:
+        # Allow outstanding requests to settle before closing sessions.
+        time.sleep(2.0)
+        c.close_session("stage-e-1")
+        c.close_session("stage-e-2")
+
 
 
 # ================================================================ Stage F

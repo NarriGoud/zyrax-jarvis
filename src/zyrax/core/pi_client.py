@@ -1,4 +1,4 @@
-"""Pi Coding Agent RPC subprocess client.
+﻿"""Pi Coding Agent RPC subprocess client.
 
 Spawns ``pi --mode rpc --no-session`` as a child process and drives it over
 strict JSONL stdin/stdout. Stdout and stderr are captured independently on
@@ -15,9 +15,7 @@ from __future__ import annotations
 
 import json
 import os
-import queue
 import subprocess
-import sys
 import threading
 import uuid
 from concurrent.futures import Future
@@ -65,32 +63,33 @@ class PiRpcClient:
         self._reader_thread: Optional[threading.Thread] = None
         self._stderr_thread: Optional[threading.Thread] = None
         self._stdout_buffer = bytearray()
-        self._started = threading.Event()
+        self._stderr_tail: List[str] = []
+        self._stderr_lock = threading.Lock()
+        self._stderr_tail_limit = 80
         self._closed = False
         self._exit_code: Optional[int] = None
         self._exit_error: Optional[str] = None
 
     # ------------------------------------------------------------------ start
     def start(self, timeout: float = 15.0) -> None:
-        """Start the Pi subprocess and reader threads."""
+        """Start Pi and verify readiness with a real RPC get_state handshake."""
         if self.process is not None:
             if self.is_running:
                 return
-            raise PiRpcError("PiRpcClient cannot restart an exited or closed subprocess; create a new client")
+            raise PiRpcError(
+                "PiRpcClient cannot restart an exited or closed subprocess; create a new client"
+            )
         if self._closed:
             raise PiRpcError("PiRpcClient is closed; create a new client")
+
         args = [
-            "node",
-            self.cli_path,
-            "--mode",
-            "rpc",
-            "--no-session",
-            "--approve",
+            "node", self.cli_path, "--mode", "rpc", "--no-session", "--approve",
         ]
         if self.provider:
             args.extend(["--provider", self.provider])
         if self.model:
             args.extend(["--model", self.model])
+
         try:
             self.process = subprocess.Popen(
                 args,
@@ -98,48 +97,63 @@ class PiRpcClient:
                 stdin=subprocess.PIPE,
                 stdout=subprocess.PIPE,
                 stderr=subprocess.PIPE,
+                bufsize=0,
             )
         except FileNotFoundError as exc:
-            raise PiRpcError(f"node executable not found: {exc}") from exc
+            raise PiRpcError(f"Pi executable or Node runtime not found: {exc}") from exc
         except OSError as exc:  # pragma: no cover - platform dependent
             raise PiRpcError(f"failed to start Pi subprocess: {exc}") from exc
 
-        assert self.process.stdin is not None
-        assert self.process.stdout is not None
-        assert self.process.stderr is not None
-
         self._reader_thread = threading.Thread(
-            target=self._read_stdout, name=f"pi-readout-{self.session_id[:8]}", daemon=True
+            target=self._read_stdout,
+            name=f"pi-stdout-{self.session_id[:8]}",
+            daemon=True,
         )
         self._stderr_thread = threading.Thread(
-            target=self._read_stderr, name=f"pi-err-{self.session_id[:8]}", daemon=True
+            target=self._read_stderr,
+            name=f"pi-stderr-{self.session_id[:8]}",
+            daemon=True,
         )
         self._reader_thread.start()
         self._stderr_thread.start()
 
-        # Give Pi a moment to initialize; detect immediate exit.
-        if not self._started.wait(timeout):
-            code = self.process.poll()
-            if code is None:
-                self.stop()
-                raise PiRpcError("Pi subprocess did not become ready in time")
-            self._exit_code = code
-            self.stop()
-            raise PiRpcError(f"Pi subprocess exited during startup (code={code})")
+        # A live reader thread is not proof that Pi's RPC server is ready.
+        # get_state is the protocol-level readiness handshake.
+        try:
+            response = self.get_state(timeout=timeout)
+            if not response.get("success"):
+                raise PiRpcError(
+                    f"Pi RPC readiness handshake rejected: {response.get('error', response)}"
+                )
+        except Exception as exc:
+            diagnostics = self._diagnostic_suffix()
+            self.stop(timeout=2.0)
+            if isinstance(exc, PiRpcError):
+                raise PiRpcError(f"Pi RPC startup handshake failed: {exc}{diagnostics}") from exc
+            raise PiRpcError(f"Pi RPC startup handshake failed: {exc!r}{diagnostics}") from exc
 
+        proc = self.process
         self.logger.info(
             "pi_rpc_started",
             data={
                 "event_type": "process_started",
                 "provider": self.provider,
                 "model": self.model,
-                "pid": self.process.pid,
+                "pid": proc.pid if proc else None,
+                "readiness": "get_state",
             },
         )
 
+    def _diagnostic_suffix(self) -> str:
+        with self._stderr_lock:
+            lines = list(self._stderr_tail)
+        if not lines:
+            return ""
+        return "\nPi stderr (last lines):\n" + "\n".join(lines[-20:])
+
     # ------------------------------------------------------------------ stop
     def stop(self, timeout: float = 10.0) -> None:
-        """Orderly shutdown: close stdin, wait for exit, then kill if needed."""
+        """Close stdin, wait for Pi, and terminate it if graceful exit stalls."""
         if self._closed:
             return
         self._closed = True
@@ -147,27 +161,35 @@ class PiRpcClient:
         if proc is not None and proc.stdin is not None:
             try:
                 proc.stdin.close()
-            except OSError:
+            except (OSError, ValueError):
                 pass
+
         if proc is not None:
             try:
-                proc.wait(timeout=timeout)
+                self._exit_code = proc.wait(timeout=timeout)
             except subprocess.TimeoutExpired:
                 try:
                     proc.terminate()
                 except OSError:
                     pass
                 try:
-                    proc.wait(timeout=3)
+                    self._exit_code = proc.wait(timeout=3)
                 except subprocess.TimeoutExpired:
                     try:
                         proc.kill()
                     except OSError:
                         pass
                     try:
-                        proc.wait(timeout=3)
+                        self._exit_code = proc.wait(timeout=3)
                     except subprocess.TimeoutExpired:
-                        pass
+                        self._exit_code = proc.poll()
+
+        # Let reader threads drain EOF and preserve final stderr diagnostics.
+        current = threading.current_thread()
+        for thread in (self._reader_thread, self._stderr_thread):
+            if thread is not None and thread is not current:
+                thread.join(timeout=1.0)
+
         self._reject_pending(PiRpcError("PiRpcClient stopped"))
         self.logger.info(
             "pi_rpc_stopped",
@@ -202,7 +224,7 @@ class PiRpcClient:
         self, command_type: str, payload: Optional[Dict[str, Any]] = None, timeout: float = 30.0
     ) -> Dict[str, Any]:
         """Send one RPC command and wait for its matching response."""
-        if self._closed or self.process is None:
+        if not self.is_running:
             raise PiRpcError("PiRpcClient is not running")
         req_id = self._next_id()
         command: Dict[str, Any] = {"type": command_type, "id": req_id}
@@ -245,9 +267,9 @@ class PiRpcClient:
         if proc is None or proc.stdout is None:
             return
         try:
-            self._started.set()
-            while not self._closed:
-                chunk = proc.stdout.read1(65536)
+            # Read until EOF even during stop(); the process owns pipe closure.
+            while True:
+                chunk = proc.stdout.read(65536)
                 if not chunk:
                     break
                 self._stdout_buffer.extend(chunk)
@@ -255,38 +277,101 @@ class PiRpcClient:
                     line, self._stdout_buffer = self._stdout_buffer.split(_LF, 1)
                     if line.endswith(_CR):
                         line = line[:-1]
-                    if not line.strip():
-                        continue
-                    self._handle_line(line)
+                    if line.strip():
+                        self._handle_line(line)
+            if self._stdout_buffer.strip():
+                # A final unterminated JSONL record is still worth processing.
+                self._handle_line(bytes(self._stdout_buffer))
+                self._stdout_buffer.clear()
         except (OSError, ValueError) as exc:
             self._exit_error = f"stdout read failed: {exc!r}"
+            self.logger.error(
+                "pi_stdout_read_failed",
+                data={"event_type": "stdout_read_failed", "error": self._exit_error},
+            )
         finally:
-            # Process terminated: reject pending and dispatch exit event.
-            try:
-                self._exit_code = proc.poll()
-            except Exception:
-                self._exit_code = -1
-            self._reject_pending(PiRpcError(f"Pi subprocess stdout closed (exit_code={self._exit_code})"))
-            self._dispatch({"type": "process_exited", "exit_code": self._exit_code})
+            # EOF means the RPC channel is gone. Confirm/reap the process before
+            # publishing a process-exit event; poll() alone can return None here.
+            if not self._closed:
+                try:
+                    self._exit_code = proc.wait(timeout=2.0)
+                except subprocess.TimeoutExpired:
+                    self.logger.error(
+                        "pi_stdout_closed_process_alive",
+                        data={"event_type": "stdout_closed_process_alive", "pid": proc.pid},
+                    )
+                    try:
+                        proc.terminate()
+                        self._exit_code = proc.wait(timeout=3.0)
+                    except (OSError, subprocess.TimeoutExpired):
+                        try:
+                            proc.kill()
+                            self._exit_code = proc.wait(timeout=3.0)
+                        except (OSError, subprocess.TimeoutExpired):
+                            self._exit_code = proc.poll()
+                except OSError as exc:
+                    self._exit_error = f"process wait failed: {exc!r}"
+                    self._exit_code = proc.poll()
+
+                if self._stderr_thread is not None and self._stderr_thread is not threading.current_thread():
+                    self._stderr_thread.join(timeout=1.0)
+                self._reject_pending(
+                    PiRpcError(
+                        f"Pi RPC stdout closed (exit_code={self._exit_code})"
+                        f"{self._diagnostic_suffix()}"
+                    )
+                )
+                self._dispatch(
+                    {
+                        "type": "process_exited",
+                        "exit_code": self._exit_code,
+                        "exit_error": self._exit_error,
+                    }
+                )
 
     def _read_stderr(self) -> None:
         proc = self.process
         if proc is None or proc.stderr is None:
             return
+        pending = ""
         try:
-            while not self._closed:
-                chunk = proc.stderr.read1(65536)
+            while True:
+                chunk = proc.stderr.read(65536)
                 if not chunk:
                     break
-                text = chunk.decode("utf-8", errors="replace")
-                for line in text.splitlines():
-                    if line.strip():
+                pending += chunk.decode("utf-8", errors="replace")
+                lines = pending.splitlines(keepends=True)
+                pending = ""
+                for index, line in enumerate(lines):
+                    if line.endswith(("\n", "\r")):
+                        clean = line.rstrip("\r\n")
+                    else:
+                        pending = line
+                        if index != len(lines) - 1:
+                            clean = line
+                        else:
+                            continue
+                    if clean.strip():
+                        with self._stderr_lock:
+                            self._stderr_tail.append(clean)
+                            del self._stderr_tail[:-self._stderr_tail_limit]
                         self.logger.warning(
                             "pi_stderr",
-                            data={"event_type": "stderr", "text": line},
+                            data={"event_type": "stderr", "text": clean},
                         )
-        except (OSError, ValueError):
-            pass
+            if pending.strip():
+                with self._stderr_lock:
+                    self._stderr_tail.append(pending)
+                    del self._stderr_tail[:-self._stderr_tail_limit]
+                self.logger.warning(
+                    "pi_stderr",
+                    data={"event_type": "stderr", "text": pending},
+                )
+        except (OSError, ValueError) as exc:
+            self.logger.warning(
+                "pi_stderr_read_failed",
+                data={"event_type": "stderr_read_failed", "error": repr(exc)},
+            )
 
     def _handle_line(self, line: bytes) -> None:
         try:
@@ -344,3 +429,4 @@ class PiRpcClient:
     @property
     def is_running(self) -> bool:
         return self.process is not None and self.process.poll() is None and not self._closed
+

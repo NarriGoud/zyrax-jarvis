@@ -1,4 +1,4 @@
-"""ZYRAX Core session registry.
+﻿"""ZYRAX Core session registry.
 
 Creates and tracks ZYRAX sessions, each backed by one Pi RPC subprocess.
 The coordinator is a thin coordinator: it owns session identity and lifecycle,
@@ -17,7 +17,7 @@ from zyrax.utils.logger import get_logger
 
 # Resolve the Pi CLI from the project's installed node_modules by default.
 _HERE = os.path.abspath(__file__)
-_PROJECT_ROOT = os.path.dirname(os.path.dirname(os.path.dirname(_HERE)))
+_PROJECT_ROOT = os.path.dirname(os.path.dirname(os.path.dirname(os.path.dirname(_HERE))))
 _DEFAULT_CLI_PATH = os.path.join(
     _PROJECT_ROOT,
     "node_modules",
@@ -124,3 +124,4 @@ class Coordinator:
         from zyrax.utils.logger import stop as stop_logging
 
         stop_logging(timeout=timeout)
+
