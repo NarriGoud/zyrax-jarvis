@@ -1,0 +1,12 @@
+{
+  "$schema": "https://pi.dev/schemas/mcp.schema.json",
+  "mcpServers": {
+    "zyrax-verify": {
+      "type": "stdio",
+      "command": "D:\\zyrax\\zyrax_env\\Scripts\\python.exe",
+      "args": ["D:\\zyrax\\tests\\integration\\mcp_echo_server.py"],
+      "exposure": "direct",
+      "description": "Minimal echo MCP server for Pi integration verification"
+    }
+  }
+}

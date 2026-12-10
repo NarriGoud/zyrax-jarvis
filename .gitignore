@@ -29,6 +29,15 @@ temp/
 .vscode/
 .idea/
 
+# Node.js
+node_modules/
+.npm-debug.log*
+.yarn-integrity
+
+# Pi Coding Agent
+.pi/auth.json
+.pi/sessions/
+
 # OS files
 .DS_Store
 Thumbs.db

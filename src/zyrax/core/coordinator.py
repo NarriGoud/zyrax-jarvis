@@ -1,0 +1,126 @@
+"""ZYRAX Core session registry.
+
+Creates and tracks ZYRAX sessions, each backed by one Pi RPC subprocess.
+The coordinator is a thin coordinator: it owns session identity and lifecycle,
+not agent reasoning.
+"""
+
+from __future__ import annotations
+
+import os
+import threading
+import uuid
+from typing import Dict, Optional
+
+from zyrax.core.session import Session
+from zyrax.utils.logger import get_logger
+
+# Resolve the Pi CLI from the project's installed node_modules by default.
+_HERE = os.path.abspath(__file__)
+_PROJECT_ROOT = os.path.dirname(os.path.dirname(os.path.dirname(_HERE)))
+_DEFAULT_CLI_PATH = os.path.join(
+    _PROJECT_ROOT,
+    "node_modules",
+    "@earendil-works",
+    "pi-coding-agent",
+    "dist",
+    "bundle",
+    "cli.js",
+)
+
+
+class Coordinator:
+    """Registry of ZYRAX sessions over Pi RPC subprocesses."""
+
+    def __init__(
+        self,
+        cli_path: Optional[str] = None,
+        cwd: Optional[str] = None,
+        provider: Optional[str] = None,
+        model: Optional[str] = None,
+        component: str = "zyrax.core.coordinator",
+    ) -> None:
+        self.cli_path = cli_path or _DEFAULT_CLI_PATH
+        self.cwd = cwd or _PROJECT_ROOT
+        self.provider = provider
+        self.model = model
+        self.logger = get_logger(component=component)
+        self._sessions: Dict[str, Session] = {}
+        self._lock = threading.Lock()
+
+    def create_session(
+        self,
+        session_id: Optional[str] = None,
+        provider: Optional[str] = None,
+        model: Optional[str] = None,
+        start: bool = True,
+        start_timeout: float = 15.0,
+    ) -> Session:
+        sid = session_id or f"session-{uuid.uuid4().hex[:12]}"
+        with self._lock:
+            if sid in self._sessions:
+                raise ValueError(f"session {sid} already exists")
+            session = Session(
+                session_id=sid,
+                cli_path=self.cli_path,
+                cwd=self.cwd,
+                provider=provider or self.provider,
+                model=model or self.model,
+            )
+            self._sessions[sid] = session
+        if start:
+            session.start(timeout=start_timeout)
+        self.logger.info(
+            "session_created",
+            data={
+                "event_type": "session_created",
+                "session_id": sid,
+                "provider": session.client.provider,
+                "model": session.client.model,
+            },
+        )
+        return session
+
+    def get_session(self, session_id: str) -> Optional[Session]:
+        with self._lock:
+            return self._sessions.get(session_id)
+
+    def list_sessions(self) -> Dict[str, str]:
+        with self._lock:
+            return {
+                sid: (
+                    "executing" if s.is_executing() else ("idle" if s.is_idle() else s.state)
+                )
+                for sid, s in self._sessions.items()
+            }
+
+    def close_session(self, session_id: str, timeout: float = 10.0) -> bool:
+        with self._lock:
+            session = self._sessions.pop(session_id, None)
+        if session is None:
+            return False
+        session.close(timeout=timeout)
+        self.logger.info(
+            "session_removed",
+            data={"event_type": "session_removed", "session_id": session_id},
+        )
+        return True
+
+    def close_all(self, timeout: float = 10.0) -> None:
+        with self._lock:
+            sessions = list(self._sessions.items())
+            self._sessions.clear()
+        for sid, session in sessions:
+            try:
+                session.close(timeout=timeout)
+            except Exception as exc:  # pragma: no cover - best effort
+                self.logger.warning(
+                    "session_close_failed",
+                    data={"event_type": "session_close_failed", "session_id": sid, "error": str(exc)},
+                )
+
+    def shutdown(self, timeout: float = 10.0) -> None:
+        self.close_all(timeout=timeout)
+        from zyrax.utils.logger import stop as stop_logging
+
+        stop_logging(timeout=timeout)
