@@ -61,10 +61,34 @@ class Session:
             session_id=session_id,
         )
         self._collector: Optional["_EventCollector"] = None
+        self._request_done = threading.Event()
+        self._request_done.set()
+        self._process_unsubscribe = self.client.on_event(self._on_client_event)
+
+    def _on_client_event(self, record: Dict[str, Any]) -> None:
+        """Mark the session unusable if its Pi subprocess exits unexpectedly."""
+        if record.get("type") != "process_exited":
+            return
+        with self._state_lock:
+            if self.state != self.CLOSED:
+                self.state = self.FAILED
+        self.logger.error(
+            "pi_process_exited",
+            data={"event_type": "process_exited", "exit_code": record.get("exit_code")},
+        )
 
     # ---------------------------------------------------------------- lifecycle
     def start(self, timeout: float = 15.0) -> None:
+        with self._state_lock:
+            if self.state == self.CLOSED:
+                raise PiRpcError("session is closed")
+            if self.state == self.FAILED:
+                raise PiRpcError("session has failed and must be recreated")
         self.client.start(timeout=timeout)
+        if not self.client.is_running:
+            with self._state_lock:
+                self.state = self.FAILED
+            raise PiRpcError("Pi subprocess is not running")
         self.logger.info(
             "session_started",
             data={"event_type": "session_started", "provider": self.client.provider, "model": self.client.model},
@@ -86,6 +110,7 @@ class Session:
         self.client.stop(timeout=timeout)
         self.logger.info("session_closed", data={"event_type": "session_closed"})
 
+
     # ------------------------------------------------------------ request flow
     def submit_request(
         self,
@@ -94,11 +119,8 @@ class Session:
         timeout: float = 120.0,
         streaming_behavior: Optional[str] = None,
     ) -> RequestResult:
-        """Submit a text prompt and wait for Pi to settle.
+        """Submit a prompt and wait for the execution to settle."""
 
-        Returns a structured result. Never blocks on logging/disk.
-        Rejects with a busy result if the session is already executing.
-        """
         request_id = f"req-{uuid.uuid4().hex[:12]}"
         execution_id = f"exec-{uuid.uuid4().hex[:12]}"
 
@@ -122,20 +144,16 @@ class Session:
                     "error": f"session {self.session_id} is already executing (state={self.state})",
                     "input_channel": input_channel,
                 }
+
             self.state = self.EXECUTING
+            self._request_done.clear()
             self._execution_id = execution_id
             self._request_id = request_id
 
-        self.logger.info(
-            "request_submitted",
-            data={
-                "event_type": "request_submitted",
-                "request_id": request_id,
-                "execution_id": execution_id,
-                "input_channel": input_channel,
-                "prompt_length": len(message),
-            },
-        )
+            # One collector owns the complete execution lifecycle.
+            collector = _EventCollector()
+            self._collector = collector
+            unsubscribe = self.client.on_event(collector.on_event)
 
         result: RequestResult = {
             "session_id": self.session_id,
@@ -149,14 +167,26 @@ class Session:
             "input_channel": input_channel,
         }
 
+        self.logger.info(
+            "request_submitted",
+            data={
+                "event_type": "request_submitted",
+                "request_id": request_id,
+                "execution_id": execution_id,
+                "input_channel": input_channel,
+                "prompt_length": len(message),
+            },
+        )
+
         try:
-            # Send the prompt and wait for acceptance.
             response = self.client.prompt(
                 message,
                 streaming_behavior=streaming_behavior,
                 timeout=30.0,
             )
+
             result["disposition"] = (response.get("data") or {}).get("disposition")
+
             if not response.get("success"):
                 result["error"] = response.get("error", "prompt rejected")
                 self.logger.error(
@@ -170,63 +200,46 @@ class Session:
                 )
                 return result
 
-            disposition = result["disposition"]
-            if disposition == "handled":
-                # No run started; nothing to settle.
-                with self._state_lock:
-                    self.state = self.IDLE
-                    self._execution_id = None
-                    self._request_id = None
+            if result["disposition"] == "handled":
                 result["status"] = "completed"
-                self.logger.info(
-                    "request_handled",
-                    data={
-                        "event_type": "request_handled",
-                        "request_id": request_id,
-                        "execution_id": execution_id,
-                    },
-                )
                 return result
 
-            # Collect streaming/lifecycle events until agent_settled.
-            collected = self._collect_until_settled(timeout=timeout)
+            settled = collector.wait(timeout=timeout)
+            collected = collector.snapshot()
+
             result["events"] = collected["events"]
             result["final_text"] = collected["final_text"]
 
-            if collected.get("aborted"):
+            if not settled:
+                result["status"] = "error"
+                result["error"] = "execution settlement timed out"
+
+            elif collected["aborted"]:
                 result["status"] = "cancelled"
                 result["error"] = "execution aborted"
-                self.logger.info(
-                    "execution_aborted",
-                    data={
-                        "event_type": "execution_aborted",
-                        "request_id": request_id,
-                        "execution_id": execution_id,
-                    },
-                )
-            elif collected.get("error"):
+
+            elif collected["error"]:
                 result["status"] = "error"
                 result["error"] = collected["error"]
-                self.logger.error(
-                    "execution_error",
-                    data={
-                        "event_type": "execution_error",
-                        "request_id": request_id,
-                        "execution_id": execution_id,
-                        "error": result["error"],
-                    },
-                )
+
+            elif not result["final_text"].strip():
+                result["status"] = "error"
+                result["error"] = "Pi execution settled without an assistant text response"
+
             else:
                 result["status"] = "completed"
-                self.logger.info(
-                    "execution_completed",
-                    data={
-                        "event_type": "execution_completed",
-                        "request_id": request_id,
-                        "execution_id": execution_id,
-                        "output_length": len(result["final_text"]),
-                    },
-                )
+
+            self.logger.info(
+                "execution_finished",
+                data={
+                    "event_type": "execution_finished",
+                    "request_id": request_id,
+                    "execution_id": execution_id,
+                    "status": result["status"],
+                    "output_length": len(result["final_text"]),
+                },
+            )
+
         except PiRpcError as exc:
             result["error"] = str(exc)
             self.logger.error(
@@ -238,25 +251,60 @@ class Session:
                     "error": str(exc),
                 },
             )
-        except Exception as exc:  # pragma: no cover - defensive
+
+        except Exception as exc:
             result["error"] = f"unexpected error: {exc!r}"
-            self.logger.exception("request_unexpected_error", data={"event_type": "unexpected_error"})
+            self.logger.exception(
+                "request_unexpected_error",
+                data={"event_type": "unexpected_error"},
+            )
+
         finally:
+            unsubscribe()
+
             with self._state_lock:
-                self.state = self.IDLE
+                if self._collector is collector:
+                    self._collector = None
+
+                if self.state not in (self.CLOSED, self.FAILED, self.SETTLING):
+                    self.state = self.IDLE if self.client.is_running else self.FAILED
                 self._execution_id = None
                 self._request_id = None
+                self._request_done.set()
 
         return result
 
+
     def abort_request(self, timeout: float = 30.0) -> Dict[str, Any]:
-        """Cancel the active execution via Pi's native abort command."""
+        """Abort the active execution and verify Pi's settlement event."""
+
         with self._state_lock:
             if self.state not in (self.EXECUTING, self.SETTLING):
-                return {"session_id": self.session_id, "status": "not_executing"}
+                return {
+                    "session_id": self.session_id,
+                    "status": "not_executing",
+                }
+
+            if self.state == self.SETTLING:
+                return {
+                    "session_id": self.session_id,
+                    "status": "busy",
+                    "error": "cancellation is already in progress",
+                }
+
             self.state = self.SETTLING
             execution_id = self._execution_id
             request_id = self._request_id
+            collector = self._collector
+
+        if collector is None:
+            return {
+                "session_id": self.session_id,
+                "request_id": request_id,
+                "execution_id": execution_id,
+                "status": "error",
+                "error": "active execution has no event collector",
+            }
 
         self.logger.info(
             "cancellation_requested",
@@ -266,38 +314,85 @@ class Session:
                 "execution_id": execution_id,
             },
         )
+
         try:
             response = self.client.abort(timeout=timeout)
-            success = bool(response.get("success"))
-            # Wait for Pi to actually settle after abort.
-            collected = self._collect_until_settled(timeout=timeout)
-            with self._state_lock:
-                self.state = self.IDLE
-                self._execution_id = None
-                self._request_id = None
+            abort_success = bool(response.get("success"))
+
+            # Wait on the SAME collector used by submit_request().
+            settled = collector.wait(timeout=timeout)
+            collected = collector.snapshot()
+
+            aborted = collected["aborted"]
+
+            confirmed = (
+                abort_success
+                and settled
+                and aborted
+            )
+
+            # A cancelled turn can leave its unfinished task in Pi's conversation
+            # history. Once cancellation is confirmed and the agent is settled,
+            # start a fresh Pi conversation in the same subprocess before allowing
+            # the ZYRAX session to accept another request.
+            reset_success = False
+            reset_error = None
+            if confirmed:
+                try:
+                    reset_response = self.client.new_session(timeout=min(timeout, 15.0))
+                    reset_success = bool(reset_response.get("success"))
+                    if not reset_success:
+                        reset_error = reset_response.get("error", "Pi new_session was rejected")
+                except PiRpcError as exc:
+                    reset_error = str(exc)
+
+                if not reset_success:
+                    with self._state_lock:
+                        if self.state != self.CLOSED:
+                            self.state = self.FAILED
+                elif not self._request_done.wait(timeout=min(timeout, 10.0)):
+                    reset_success = False
+                    reset_error = "cancelled request did not finish cleanup after Pi reset"
+                    with self._state_lock:
+                        if self.state != self.CLOSED:
+                            self.state = self.FAILED
+                else:
+                    with self._state_lock:
+                        if self.state == self.SETTLING:
+                            self.state = self.IDLE if self.client.is_running else self.FAILED
+
             self.logger.info(
-                "cancellation_completed",
+                "cancellation_completed" if confirmed else "cancellation_unconfirmed",
                 data={
-                    "event_type": "cancellation_completed",
+                    "event_type": (
+                        "cancellation_completed"
+                        if confirmed
+                        else "cancellation_unconfirmed"
+                    ),
                     "request_id": request_id,
                     "execution_id": execution_id,
-                    "abort_success": success,
-                    "aborted": collected.get("aborted", False),
+                    "abort_success": abort_success,
+                    "settled": settled,
+                    "aborted": aborted,
+                    "conversation_reset": reset_success,
+                    "reset_error": reset_error,
                 },
             )
+
             return {
                 "session_id": self.session_id,
                 "request_id": request_id,
                 "execution_id": execution_id,
-                "status": "cancelled",
-                "abort_success": success,
-                "aborted": collected.get("aborted", False),
+                "status": "cancelled" if confirmed else "error",
+                "abort_success": abort_success,
+                "aborted": aborted,
+                "settled": settled,
+                "conversation_reset": reset_success,
+                "reset_error": reset_error,
+                "error": None if confirmed else "Pi cancellation was not confirmed",
             }
+
         except PiRpcError as exc:
-            with self._state_lock:
-                self.state = self.IDLE
-                self._execution_id = None
-                self._request_id = None
             self.logger.error(
                 "cancellation_failed",
                 data={
@@ -307,6 +402,7 @@ class Session:
                     "error": str(exc),
                 },
             )
+
             return {
                 "session_id": self.session_id,
                 "request_id": request_id,
@@ -343,6 +439,7 @@ class _EventCollector:
     def __init__(self) -> None:
         self.events: List[Dict[str, Any]] = []
         self.final_text = ""
+        self._text_blocks: Dict[int, str] = {}
         self.aborted = False
         self.error: Optional[str] = None
         self._settled = threading.Event()
@@ -357,31 +454,62 @@ class _EventCollector:
                 self._settled.set()
             elif rtype == "message_update":
                 self._accumulate_delta(record.get("assistantMessageEvent") or {})
-            elif rtype == "tool_execution_end":
-                self.error = None  # tool completed
+            elif rtype == "message_end":
+                # Final message is a fallback/authoritative source if deltas
+                # were not emitted or the stream used a different event shape.
+                message = record.get("message") or {}
+                if message.get("role") == "assistant":
+                    text = self._extract_message_text(message)
+                    if text:
+                        self.final_text = text
             elif rtype == "extension_error":
                 self.error = record.get("error")
 
+    @staticmethod
+    def _extract_message_text(message: Dict[str, Any]) -> str:
+        parts = message.get("content") or []
+        if isinstance(parts, str):
+            return parts
+        extracted: List[str] = []
+        for part in parts:
+            if isinstance(part, str):
+                extracted.append(part)
+            elif isinstance(part, dict) and part.get("type") in ("text", "text_end"):
+                value = part.get("text", part.get("content", ""))
+                if isinstance(value, str):
+                    extracted.append(value)
+        return "".join(extracted)
+
     def _accumulate_delta(self, event: Dict[str, Any]) -> None:
-        content = event.get("content") or []
         etype = event.get("type")
-        if etype == "done":
-            # Provider stream completed successfully.
-            return
-        if etype == "error":
-            self.error = (event.get("error") or {}).get("reason") or str(event.get("error"))
-            return
-        for block in content:
-            if isinstance(block, str):
-                self.final_text += block
-            elif isinstance(block, dict):
-                btype = block.get("type")
-                if btype == "text_delta":
-                    self.final_text += block.get("delta", "")
-                elif btype == "text_end":
-                    self.final_text = block.get("content", self.final_text)
-                elif btype == "toolcall_end":
-                    pass  # tool result arrives via tool_execution_end
+        if etype in ("text_delta", "text_end"):
+            index = event.get("contentIndex", 0)
+            if not isinstance(index, int):
+                index = 0
+            if etype == "text_delta":
+                delta = event.get("delta", "")
+                if isinstance(delta, str):
+                    self._text_blocks[index] = self._text_blocks.get(index, "") + delta
+            else:
+                # text_end carries the complete block, so replace its deltas.
+                content = event.get("content")
+                if isinstance(content, str):
+                    self._text_blocks[index] = content
+            self.final_text = "".join(self._text_blocks[i] for i in sorted(self._text_blocks))
+        elif etype == "error":
+            error = event.get("error") or {}
+            self.error = error.get("reason") or str(error)
 
     def wait(self, timeout: float) -> bool:
         return self._settled.wait(timeout=timeout)
+
+
+    def snapshot(self) -> Dict[str, Any]:
+        """Return a consistent snapshot of collected execution events."""
+        with self._lock:
+            return {
+                "events": list(self.events),
+                "final_text": self.final_text,
+                "aborted": self.aborted,
+                "error": self.error,
+            }

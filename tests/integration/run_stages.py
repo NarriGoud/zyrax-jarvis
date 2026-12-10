@@ -1,11 +1,11 @@
-"""Migration 2B stage runner.
+﻿r"""Migration 2B stage runner.
 
 Runs the ZYRAX Core + Pi RPC integration through stages A-G and reports
 PASS / FAIL / BLOCKED / NOT-TESTED with reasons. Distinguishes simulated
 checks from real Pi tests.
 
 Usage:
-  D:\zyrax\zyrax_env\Scripts\python.exe tests\integration\run_stages.py
+  D:/zyrax/zyrax_env\Scripts\python.exe tests/integration/run_stages.py
 """
 
 from __future__ import annotations
@@ -248,28 +248,170 @@ def stage_e(c):
 
 # ================================================================ Stage F
 def stage_f(c):
-    """Cancellation + recovery."""
+    """Cancellation + recovery, with settlement and response diagnostics."""
 
     s = c.create_session("stage-f", start_timeout=20.0)
     try:
-        # F.1 start a streaming execution then cancel
-        res = s.submit_request(
-            "Count slowly from 1 to 80, one number per line, waiting briefly between each.",
-            timeout=60.0,
-        )
-        # Abort while Pi is mid-stream (well before an 80-number count completes).
-        time.sleep(1.0)
-        abort_res = s.abort_request(timeout=30.0)
-        idle_after_abort = s.is_idle()
-        # F.2 subsequent real request works after cancellation
-        res2 = s.submit_request("Say exactly: AFTER-CANCEL-OK.", timeout=60.0)
-        recovered = (res2["status"] == "completed" and "AFTER-CANCEL-OK" in res2.get("final_text", ""))
-        # abort either cancelled a live run or found it already settled; both are safe outcomes.
-        abort_ok = abort_res.get("status") in ("cancelled", "not_executing")
-        ok = abort_ok and idle_after_abort and recovered
-        record("F", "Cancellation stops execution; session recovers", "PASS" if ok else "FAIL",
-               f"abort_status={abort_res.get('status')} abort_success={abort_res.get('abort_success')} "
-               f"idle={idle_after_abort} recovery={res2['status']}/{res2.get('final_text')!r}")
+        # F.1 Start a real execution and cancel only after agent_start.
+        started = threading.Event()
+        settled = threading.Event()
+        settled_aborted = {"value": False}
+        settled_events = []
+        request_result = {}
+
+        def observe_event(event):
+            event_type = event.get("type")
+
+            if event_type == "agent_start":
+                started.set()
+
+            elif event_type == "agent_settled":
+                # Preserve every settlement event for race diagnosis.
+                settled_events.append(dict(event))
+
+                # Once an aborted settlement is observed, don't let a
+                # later event overwrite that confirmation.
+                settled_aborted["value"] = (
+                    settled_aborted["value"]
+                    or bool(event.get("aborted", False))
+                )
+                settled.set()
+
+        unsubscribe = s.client.on_event(observe_event)
+
+        def run_request():
+            try:
+                request_result["result"] = s.submit_request(
+                    "Count slowly from 1 to 1000, one number per line. "
+                    "Pause briefly between numbers. Continue until explicitly stopped.",
+                    timeout=120.0,
+                )
+            except Exception as exc:
+                request_result["error"] = repr(exc)
+
+        worker = threading.Thread(target=run_request, daemon=True)
+
+        try:
+            worker.start()
+
+            # Wait for Pi to confirm that execution actually started.
+            execution_started = started.wait(timeout=30.0)
+
+            busy_res = None
+            abort_res = None
+
+            if execution_started:
+                # Verify that overlapping requests are rejected.
+                busy_res = s.submit_request(
+                    "Say exactly: SHOULD-NOT-RUN.",
+                    timeout=10.0,
+                )
+
+                # Abort the active execution.
+                abort_res = s.abort_request(timeout=30.0)
+
+            worker.join(timeout=45.0)
+            request_finished = not worker.is_alive()
+
+            original_res = request_result.get("result", {})
+
+            original_cancelled = (
+                original_res.get("status") == "cancelled"
+            )
+
+            confirmed_abort = (
+                abort_res is not None
+                and abort_res.get("status") == "cancelled"
+                and abort_res.get("abort_success") is True
+                and abort_res.get("aborted") is True
+                and abort_res.get("conversation_reset") is True
+                and settled.is_set()
+                and settled_aborted["value"] is True
+            )
+
+            busy_rejected = (
+                busy_res is not None
+                and busy_res.get("status") == "busy"
+            )
+
+            idle_after_abort = s.is_idle()
+
+            # F.2 Verify that a new request works after cancellation.
+            if request_finished and idle_after_abort:
+                res2 = s.submit_request(
+                    "Say exactly: AFTER-CANCEL-OK.",
+                    timeout=60.0,
+                )
+            else:
+                res2 = {
+                    "status": "not_run",
+                    "final_text": "",
+                    "error": "Recovery skipped because the original "
+                             "request did not finish or session was not idle.",
+                }
+
+            recovered = (
+                res2.get("status") == "completed"
+                and "AFTER-CANCEL-OK" in res2.get("final_text", "")
+            )
+
+            # Diagnostics: keep these until Stage F is stable.
+            print("[DEBUG F RECOVERY]", {
+                "status": res2.get("status"),
+                "final_text": res2.get("final_text"),
+                "error": res2.get("error"),
+                "disposition": res2.get("disposition"),
+                "event_types": [
+                    e.get("type") for e in res2.get("events", [])
+                ],
+            })
+
+            print("[DEBUG F SETTLEMENTS]", settled_events)
+
+            print("[DEBUG F MESSAGE EVENTS]", [
+                {
+                    "type": e.get("type"),
+                    "keys": list(e.keys()),
+                    "assistantMessageEvent": e.get("assistantMessageEvent"),
+                }
+                for e in res2.get("events", [])
+                if e.get("type") in ("message_update", "message_end")
+            ])
+
+            ok = (
+                execution_started
+                and request_finished
+                and confirmed_abort
+                and original_cancelled
+                and busy_rejected
+                and idle_after_abort
+                and recovered
+            )
+
+            record(
+                "F",
+                "Active cancellation stops execution; session recovers",
+                "PASS" if ok else "FAIL",
+                f"started={execution_started} "
+                f"busy={busy_res.get('status') if busy_res else None} "
+                f"abort_status={abort_res.get('status') if abort_res else None} "
+                f"abort_success={abort_res.get('abort_success') if abort_res else None} "
+                f"aborted={abort_res.get('aborted') if abort_res else None} "
+                f"conversation_reset={abort_res.get('conversation_reset') if abort_res else None} "
+                f"settled_aborted={settled_aborted['value']} "
+                f"settlement_count={len(settled_events)} "
+                f"request_finished={request_finished} "
+                f"original_status={original_res.get('status')} "
+                f"worker_error={request_result.get('error')} "
+                f"idle={idle_after_abort} "
+                f"recovery={res2.get('status')}/{res2.get('final_text')!r}",
+            )
+
+        finally:
+            unsubscribe()
+            if worker.is_alive():
+                worker.join(timeout=5.0)
+
     finally:
         c.close_session("stage-f")
 
@@ -378,3 +520,5 @@ def main():
 
 if __name__ == "__main__":
     sys.exit(main())
+
+

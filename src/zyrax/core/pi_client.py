@@ -74,7 +74,11 @@ class PiRpcClient:
     def start(self, timeout: float = 15.0) -> None:
         """Start the Pi subprocess and reader threads."""
         if self.process is not None:
-            return
+            if self.is_running:
+                return
+            raise PiRpcError("PiRpcClient cannot restart an exited or closed subprocess; create a new client")
+        if self._closed:
+            raise PiRpcError("PiRpcClient is closed; create a new client")
         args = [
             "node",
             self.cli_path,
