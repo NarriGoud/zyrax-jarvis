@@ -22,6 +22,15 @@ from concurrent.futures import Future
 from typing import Any, Callable, Dict, List, Optional
 
 from zyrax.utils.logger import get_logger
+from zyrax.observability import (
+    emit_event_sync,
+    EV_PI_PROCESS_STARTED,
+    EV_PI_PROCESS_STOPPED,
+    EV_PI_PROCESS_EXITED,
+    EV_PI_STDERR,
+    EV_PI_MALFORMED_JSONL,
+    CATEGORY_PI,
+)
 
 # One LF-terminated JSON object per record. Split only on LF; strip an
 # optional preceding CR to accept CRLF. Never use readline (it splits on
@@ -51,8 +60,9 @@ class PiRpcClient:
         self.provider = provider
         self.model = model
         self.session_id = session_id or str(uuid.uuid4())
+        self.component = component
         self.logger = get_logger(
-            component=component,
+            component=self.component,
             session_id=self.session_id,
         )
         self.process: Optional[subprocess.Popen] = None
@@ -66,6 +76,8 @@ class PiRpcClient:
         self._stderr_tail: List[str] = []
         self._stderr_lock = threading.Lock()
         self._stderr_tail_limit = 80
+        self._stderr_event_limit = 100
+        self._stderr_event_count = 0
         self._closed = False
         self._exit_code: Optional[int] = None
         self._exit_error: Optional[str] = None
@@ -143,6 +155,13 @@ class PiRpcClient:
                 "readiness": "get_state",
             },
         )
+        emit_event_sync(
+            EV_PI_PROCESS_STARTED,
+            component=self.component,
+            session_id=self.session_id,
+            message="Pi RPC process started",
+            data={"provider": self.provider, "model": self.model, "pid": proc.pid if proc else None},
+        )
 
     def _diagnostic_suffix(self) -> str:
         with self._stderr_lock:
@@ -194,6 +213,13 @@ class PiRpcClient:
         self.logger.info(
             "pi_rpc_stopped",
             data={"event_type": "process_stopped", "exit_code": self._exit_code},
+        )
+        emit_event_sync(
+            EV_PI_PROCESS_STOPPED,
+            component=self.component,
+            session_id=self.session_id,
+            message="Pi RPC process stopped",
+            data={"exit_code": self._exit_code},
         )
 
     # ---------------------------------------------------------------- events
@@ -328,6 +354,13 @@ class PiRpcClient:
                         "exit_error": self._exit_error,
                     }
                 )
+                emit_event_sync(
+                    EV_PI_PROCESS_EXITED,
+                    component=self.component,
+                    session_id=self.session_id,
+                    message="Pi RPC process exited",
+                    data={"exit_code": self._exit_code, "exit_error": self._exit_error},
+                )
 
     def _read_stderr(self) -> None:
         proc = self.process
@@ -359,6 +392,15 @@ class PiRpcClient:
                             "pi_stderr",
                             data={"event_type": "stderr", "text": clean},
                         )
+                        if self._stderr_event_count < self._stderr_event_limit:
+                            self._stderr_event_count += 1
+                            emit_event_sync(
+                                EV_PI_STDERR,
+                                component=self.component,
+                                session_id=self.session_id,
+                                message="Pi stderr",
+                                data={"text": clean},
+                            )
             if pending.strip():
                 with self._stderr_lock:
                     self._stderr_tail.append(pending)
@@ -367,6 +409,15 @@ class PiRpcClient:
                     "pi_stderr",
                     data={"event_type": "stderr", "text": pending},
                 )
+                if self._stderr_event_count < self._stderr_event_limit:
+                    self._stderr_event_count += 1
+                    emit_event_sync(
+                        EV_PI_STDERR,
+                        component=self.component,
+                        session_id=self.session_id,
+                        message="Pi stderr",
+                        data={"text": pending},
+                    )
         except (OSError, ValueError) as exc:
             self.logger.warning(
                 "pi_stderr_read_failed",
@@ -380,6 +431,13 @@ class PiRpcClient:
             self.logger.warning(
                 "pi_malformed_jsonl",
                 data={"event_type": "malformed_jsonl", "error": str(exc)},
+            )
+            emit_event_sync(
+                EV_PI_MALFORMED_JSONL,
+                component=self.component,
+                session_id=self.session_id,
+                message="malformed JSONL from Pi",
+                data={"error": str(exc)},
             )
             return
         if not isinstance(record, dict):

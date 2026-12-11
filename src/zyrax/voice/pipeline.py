@@ -35,6 +35,14 @@ from .latency import LatencyTracker
 from .pi_boundary import PiBoundaryProcessor
 from .stt import WhisperSTTService
 from .tts import PiperTTSService
+from zyrax.observability import (
+    emit_event_sync,
+    EV_PIPELINE_BUILT,
+    EV_PIPELINE_STARTED,
+    EV_PIPELINE_START_FAILED,
+    EV_PIPELINE_SHUTDOWN,
+    CATEGORY_VOICE,
+)
 
 
 class InputAudioGateProcessor(FrameProcessor):
@@ -75,6 +83,14 @@ def build_pipeline(latency: LatencyTracker, session=None):
         )
     )
 
+    emit_event_sync(
+        EV_PIPELINE_BUILT,
+        component="zyrax.voice.pipeline",
+        message="voice pipeline built",
+        category=CATEGORY_VOICE,
+        data={"has_session": session is not None},
+    )
+
     vad = VADProcessor(vad_analyzer=SileroVADAnalyzer())
     smart_turn = LocalSmartTurnAnalyzerV3(cpu_count=1)
     user_turn = UserTurnProcessor(
@@ -105,7 +121,51 @@ def build_pipeline(latency: LatencyTracker, session=None):
         ]
     )
 
+    emit_event_sync(
+        EV_PIPELINE_STARTED,
+        component="zyrax.voice.pipeline",
+        message="voice pipeline started",
+        category=CATEGORY_VOICE,
+        data={"has_session": session is not None, "components": 7},
+    )
+
     return pipeline, transport, piper_tts, whisper_stt
+
+
+def shutdown_pipeline(pipeline, transport, piper_tts, whisper_stt):
+    """Shutdown the voice pipeline and emit observability event.
+
+    Best-effort: any shutdown errors are caught and logged via observability
+    event rather than propagated.
+    """
+    try:
+        if pipeline is not None:
+            try:
+                pipeline.finish()
+            except Exception:
+                pass
+        if transport is not None:
+            try:
+                transport.input()._source.terminate()
+            except Exception:
+                pass
+    except Exception as exc:  # noqa: BLE001
+        emit_event_sync(
+            EV_PIPELINE_SHUTDOWN,
+            component="zyrax.voice.pipeline",
+            message="voice pipeline shutdown failed",
+            category=CATEGORY_VOICE,
+            level="ERROR",
+            data={"error": str(exc)},
+        )
+        return
+
+    emit_event_sync(
+        EV_PIPELINE_SHUTDOWN,
+        component="zyrax.voice.pipeline",
+        message="voice pipeline shutdown completed",
+        category=CATEGORY_VOICE,
+    )
 
 
 def build_worker(pipeline):

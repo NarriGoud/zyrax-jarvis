@@ -20,8 +20,14 @@ from loguru import logger
 
 from zyrax.core import Coordinator
 from zyrax.voice.latency import LatencyTracker
-from zyrax.voice.pipeline import build_pipeline, build_runner, build_worker
+from zyrax.voice.pipeline import build_pipeline, build_runner, build_worker, shutdown_pipeline
 from zyrax.voice.whisper_server import ensure_whisper_server, stop_whisper_server
+from zyrax.observability import (
+    get_observability_worker,
+    emit_event,
+    EV_GATEWAY_STARTED,
+    EV_GATEWAY_SHUTDOWN,
+)
 
 
 def _default_provider() -> str:
@@ -53,7 +59,27 @@ async def main():
     coordinator = Coordinator(provider=provider, model=model)
     session = coordinator.create_session("voice-gateway", start_timeout=20.0)
 
+    # Pipeline components, initialized before try so finally can shut them down
+    # even if an early exception prevents build_pipeline from completing.
+    pipeline = None
+    transport = None
+    piper_tts = None
+    whisper_stt = None
+
+    # Start the Observability Worker (independent of the Logging Worker).
+    # Started inside the try block so a failure during initialization does
+    # not leave the worker running without a shutdown path.
+    observability_worker = get_observability_worker()
+
     try:
+        await observability_worker.start()
+        await emit_event(
+            EV_GATEWAY_STARTED,
+            component="zyrax.voice.gateway",
+            message="voice gateway started",
+            data={"provider": provider, "model": model},
+        )
+
         latency = LatencyTracker()
         pipeline, transport, piper_tts, whisper_stt = build_pipeline(
             latency, session=session
@@ -68,6 +94,11 @@ async def main():
         await runner.run()
     finally:
         logger.info("gateway_shutting_down", data={"event_type": "gateway_shutting_down"})
+        await emit_event(
+            EV_GATEWAY_SHUTDOWN,
+            component="zyrax.voice.gateway",
+            message="voice gateway shut down",
+        )
         try:
             session.close(timeout=10.0)
         except Exception as exc:  # pragma: no cover - best effort cleanup
@@ -77,6 +108,9 @@ async def main():
         except Exception as exc:  # pragma: no cover - best effort cleanup
             logger.warning("coordinator_shutdown_failed", data={"event_type": "coordinator_shutdown_failed", "error": str(exc)})
         stop_whisper_server()
+        if pipeline is not None:
+            shutdown_pipeline(pipeline, transport, piper_tts, whisper_stt)
+        await observability_worker.stop(timeout=5.0)
 
 
 if __name__ == "__main__":

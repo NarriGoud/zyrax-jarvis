@@ -14,6 +14,15 @@ from datetime import datetime
 
 import requests
 
+from zyrax.observability import (
+    emit_event_sync,
+    EV_WHISPER_SERVER_STARTING,
+    EV_WHISPER_SERVER_STARTED,
+    EV_WHISPER_SERVER_STOPPED,
+    EV_WHISPER_SERVER_START_FAILED,
+    CATEGORY_HEALTH,
+)
+
 _PROJECT_ROOT = os.path.dirname(
     os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 )
@@ -56,6 +65,12 @@ def ensure_whisper_server() -> None:
         pass
 
     print(f"[{_ts()}] WHISPER SERVER STARTING", flush=True)
+    emit_event_sync(
+        EV_WHISPER_SERVER_STARTING,
+        component="zyrax.voice.whisper_server",
+        message="Whisper server starting",
+        category=CATEGORY_HEALTH,
+    )
     try:
         _whisper_proc = subprocess.Popen(
             [
@@ -82,11 +97,24 @@ def ensure_whisper_server() -> None:
         try:
             requests.get(_WHISPER_SERVER_URL, timeout=1)
             print(f"[{_ts()}] WHISPER SERVER READY", flush=True)
+            emit_event_sync(
+                EV_WHISPER_SERVER_STARTED,
+                component="zyrax.voice.whisper_server",
+                message="Whisper server started",
+                category=CATEGORY_HEALTH,
+            )
             return
         except requests.exceptions.RequestException:
             time.sleep(0.5)
 
     print(f"[{_ts()}] WHISPER SERVER ERROR: Timed out waiting for {_WHISPER_SERVER_URL}.", flush=True)
+    emit_event_sync(
+        EV_WHISPER_SERVER_START_FAILED,
+        component="zyrax.voice.whisper_server",
+        message="Whisper server start failed: timeout",
+        category=CATEGORY_HEALTH,
+        level="ERROR",
+    )
     stop_whisper_server()
     sys.exit(1)
 
@@ -98,6 +126,12 @@ def stop_whisper_server() -> None:
         print(f"[{_ts()}] Stopping Whisper server...", flush=True)
         _whisper_proc.terminate()
         _whisper_proc = None
+        emit_event_sync(
+            EV_WHISPER_SERVER_STOPPED,
+            component="zyrax.voice.whisper_server",
+            message="Whisper server stopped",
+            category=CATEGORY_HEALTH,
+        )
 
 
 atexit.register(stop_whisper_server)

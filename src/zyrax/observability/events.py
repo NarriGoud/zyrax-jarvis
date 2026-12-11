@@ -59,6 +59,30 @@ EV_PI_MALFORMED_JSONL = "pi_malformed_jsonl"
 
 EV_HEALTH_CHECK = "health_check"
 
+EV_COORDINATOR_STARTED = "coordinator_started"
+EV_COORDINATOR_SHUTDOWN = "coordinator_shutdown"
+EV_GATEWAY_STARTED = "gateway_started"
+EV_GATEWAY_SHUTDOWN = "gateway_shutdown"
+
+EV_STT_PROCESSING_STARTED = "stt_processing_started"
+EV_STT_PROCESSING_COMPLETED = "stt_processing_completed"
+EV_STT_PROCESSING_FAILED = "stt_processing_failed"
+
+EV_TTS_PROCESSING_STARTED = "tts_processing_started"
+EV_TTS_PROCESSING_COMPLETED = "tts_processing_completed"
+EV_TTS_PROCESSING_FAILED = "tts_processing_failed"
+EV_TTS_FIRST_AUDIO_FRAME = "tts_first_audio_frame"
+
+EV_WHISPER_SERVER_STARTING = "whisper_server_starting"
+EV_WHISPER_SERVER_STARTED = "whisper_server_started"
+EV_WHISPER_SERVER_STOPPED = "whisper_server_stopped"
+EV_WHISPER_SERVER_START_FAILED = "whisper_server_start_failed"
+
+EV_PIPELINE_BUILT = "pipeline_built"
+EV_PIPELINE_STARTED = "pipeline_started"
+EV_PIPELINE_START_FAILED = "pipeline_start_failed"
+EV_PIPELINE_SHUTDOWN = "pipeline_shutdown"
+
 EV_OBSERVABILITY_OVERFLOW = "observability_overflow"
 EV_OBSERVABILITY_DROPPED = "observability_dropped"
 
@@ -170,6 +194,25 @@ __all__ = [
     "EV_PI_STDERR",
     "EV_PI_MALFORMED_JSONL",
     "EV_HEALTH_CHECK",
+    "EV_COORDINATOR_STARTED",
+    "EV_COORDINATOR_SHUTDOWN",
+    "EV_GATEWAY_STARTED",
+    "EV_GATEWAY_SHUTDOWN",
+    "EV_STT_PROCESSING_STARTED",
+    "EV_STT_PROCESSING_COMPLETED",
+    "EV_STT_PROCESSING_FAILED",
+    "EV_TTS_PROCESSING_STARTED",
+    "EV_TTS_PROCESSING_COMPLETED",
+    "EV_TTS_PROCESSING_FAILED",
+    "EV_TTS_FIRST_AUDIO_FRAME",
+    "EV_WHISPER_SERVER_STARTING",
+    "EV_WHISPER_SERVER_STARTED",
+    "EV_WHISPER_SERVER_STOPPED",
+    "EV_WHISPER_SERVER_START_FAILED",
+    "EV_PIPELINE_BUILT",
+    "EV_PIPELINE_STARTED",
+    "EV_PIPELINE_START_FAILED",
+    "EV_PIPELINE_SHUTDOWN",
     "EV_OBSERVABILITY_OVERFLOW",
     "EV_OBSERVABILITY_DROPPED",
     "ObservabilityEvent",

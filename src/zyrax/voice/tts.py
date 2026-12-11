@@ -6,6 +6,7 @@ Pipecat's TTS pipeline.
 """
 
 import asyncio
+import time
 from collections.abc import AsyncGenerator
 from datetime import datetime
 
@@ -24,6 +25,14 @@ from pipecat.services.tts_service import TTSService
 from piper import PiperVoice
 
 from .whisper_server import _PROJECT_ROOT
+from zyrax.observability import (
+    emit_event,
+    EV_TTS_PROCESSING_STARTED,
+    EV_TTS_PROCESSING_COMPLETED,
+    EV_TTS_PROCESSING_FAILED,
+    EV_TTS_FIRST_AUDIO_FRAME,
+    CATEGORY_VOICE,
+)
 
 _PIPER_DIR = os.path.join(_PROJECT_ROOT, "assets", "piper")
 _PIPER_VOICE_PATH = os.path.join(_PIPER_DIR, "voices", "en_US-ryan-medium.onnx")
@@ -69,18 +78,61 @@ class PiperTTSService(TTSService):
             return
         print(f"[{_ts()}] PIPER TTS: {text.strip()}", flush=True)
         yield TTSStartedFrame(context_id=context_id)
+        t_start = time.perf_counter()
+        await emit_event(
+            EV_TTS_PROCESSING_STARTED,
+            component="zyrax.voice.tts",
+            message="TTS processing started",
+            category=CATEGORY_VOICE,
+            data={"context_id": context_id, "text_length": len(text)},
+        )
         try:
             pcm_bytes, sample_rate = await asyncio.to_thread(self._synthesize_pcm, text)
             if pcm_bytes:
                 self._latency.on_tts_first_frame()
+                duration_ms = (time.perf_counter() - t_start) * 1000
+                await emit_event(
+                    EV_TTS_FIRST_AUDIO_FRAME,
+                    component="zyrax.voice.tts",
+                    message="TTS first audio frame",
+                    category=CATEGORY_VOICE,
+                    data={
+                        "context_id": context_id,
+                        "audio_bytes": len(pcm_bytes),
+                        "duration_ms": round(duration_ms, 2),
+                    },
+                )
                 yield TTSAudioRawFrame(
                     audio=pcm_bytes,
                     sample_rate=sample_rate,
                     num_channels=1,
                     context_id=context_id,
                 )
+                duration_ms = (time.perf_counter() - t_start) * 1000
+                await emit_event(
+                    EV_TTS_PROCESSING_COMPLETED,
+                    component="zyrax.voice.tts",
+                    message="TTS processing completed",
+                    category=CATEGORY_VOICE,
+                    data={
+                        "context_id": context_id,
+                        "duration_ms": round(duration_ms, 2),
+                    },
+                )
         except Exception as e:
             print(f"[{_ts()}] PIPER TTS ERROR: {e}", flush=True)
+            duration_ms = (time.perf_counter() - t_start) * 1000
+            await emit_event(
+                EV_TTS_PROCESSING_FAILED,
+                component="zyrax.voice.tts",
+                message="TTS processing failed",
+                category=CATEGORY_VOICE,
+                data={
+                    "error": str(e),
+                    "context_id": context_id,
+                    "duration_ms": round(duration_ms, 2),
+                },
+            )
             yield ErrorFrame(error=f"Piper TTS error: {e}")
         finally:
             yield TTSStoppedFrame(context_id=context_id)

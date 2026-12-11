@@ -14,6 +14,14 @@ from typing import Dict, Optional
 
 from zyrax.core.session import Session
 from zyrax.utils.logger import get_logger
+from zyrax.observability import (
+    CATEGORY_GENERAL,
+    emit_event_sync,
+    EV_COORDINATOR_STARTED,
+    EV_COORDINATOR_SHUTDOWN,
+    EV_SESSION_CREATED,
+    EV_SESSION_REMOVED,
+)
 
 # Resolve the Pi CLI from the project's installed node_modules by default.
 _HERE = os.path.abspath(__file__)
@@ -45,8 +53,15 @@ class Coordinator:
         self.provider = provider
         self.model = model
         self.logger = get_logger(component=component)
+        self.component = component
         self._sessions: Dict[str, Session] = {}
         self._lock = threading.Lock()
+        emit_event_sync(
+            EV_COORDINATOR_STARTED,
+            component=component,
+            message="ZYRAX Coordinator started",
+            category=CATEGORY_GENERAL,
+        )
 
     def create_session(
         self,
@@ -79,6 +94,13 @@ class Coordinator:
                 "model": session.client.model,
             },
         )
+        emit_event_sync(
+            EV_SESSION_CREATED,
+            component=self.component,
+            session_id=sid,
+            message="session created",
+            data={"provider": session.client.provider, "model": session.client.model},
+        )
         return session
 
     def get_session(self, session_id: str) -> Optional[Session]:
@@ -104,6 +126,12 @@ class Coordinator:
             "session_removed",
             data={"event_type": "session_removed", "session_id": session_id},
         )
+        emit_event_sync(
+            EV_SESSION_REMOVED,
+            component=self.component,
+            session_id=session_id,
+            message="session removed",
+        )
         return True
 
     def close_all(self, timeout: float = 10.0) -> None:
@@ -121,6 +149,11 @@ class Coordinator:
 
     def shutdown(self, timeout: float = 10.0) -> None:
         self.close_all(timeout=timeout)
+        emit_event_sync(
+            EV_COORDINATOR_SHUTDOWN,
+            component=self.component,
+            message="ZYRAX Coordinator shut down",
+        )
         from zyrax.utils.logger import stop as stop_logging
 
         stop_logging(timeout=timeout)

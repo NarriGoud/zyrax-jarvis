@@ -24,6 +24,14 @@ from pipecat.processors.frame_processor import FrameDirection, FrameProcessor
 
 from zyrax.core.session import Session
 from zyrax.utils.logger import get_logger
+from zyrax.observability import (
+    emit_event,
+    EV_VOICE_FRAME_RECEIVED,
+    EV_VOICE_RESPONSE_EMITTED,
+    EV_VOICE_CANCELLATION_REQUESTED,
+    EV_VOICE_CANCELLATION_RESULT,
+    CATEGORY_VOICE,
+)
 
 _logger = get_logger(component="zyrax.voice.pi_boundary")
 
@@ -103,6 +111,13 @@ class PiBoundaryProcessor(FrameProcessor):
             return
 
         _logger.info("voice_stop_command_received", data={"event_type": "voice_stop_command_received"})
+        await emit_event(
+            EV_VOICE_CANCELLATION_REQUESTED,
+            component="zyrax.voice.pi_boundary",
+            session_id=self._session.session_id if self._session else None,
+            message="voice cancellation requested",
+            category=CATEGORY_VOICE,
+        )
         loop = self._ensure_loop()
 
         async def cancel_active_request() -> None:
@@ -112,6 +127,21 @@ class PiBoundaryProcessor(FrameProcessor):
                     "voice_cancellation_result",
                     data={
                         "event_type": "voice_cancellation_result",
+                        "status": result.get("status"),
+                        "abort_success": result.get("abort_success"),
+                        "aborted": result.get("aborted"),
+                        "settled": result.get("settled"),
+                        "conversation_reset": result.get("conversation_reset"),
+                        "error": result.get("error"),
+                    },
+                )
+                await emit_event(
+                    EV_VOICE_CANCELLATION_RESULT,
+                    component="zyrax.voice.pi_boundary",
+                    session_id=self._session.session_id if self._session else None,
+                    message="voice cancellation result",
+                    category=CATEGORY_VOICE,
+                    data={
                         "status": result.get("status"),
                         "abort_success": result.get("abort_success"),
                         "aborted": result.get("aborted"),
@@ -198,6 +228,15 @@ class PiBoundaryProcessor(FrameProcessor):
 
         await self.push_frame(LLMFullResponseEndFrame(), direction)
 
+        await emit_event(
+            EV_VOICE_RESPONSE_EMITTED,
+            component="zyrax.voice.pi_boundary",
+            session_id=self._session.session_id if self._session else None,
+            message="voice response emitted",
+            category=CATEGORY_VOICE,
+            data={"status": status, "has_error": bool(error), "output_length": len(result.get("final_text", ""))},
+        )
+
     async def process_frame(self, frame: Frame, direction: FrameDirection):
         await super().process_frame(frame, direction)
 
@@ -208,6 +247,15 @@ class PiBoundaryProcessor(FrameProcessor):
         text = frame.text.strip()
         if not text:
             return
+
+        await emit_event(
+            EV_VOICE_FRAME_RECEIVED,
+            component="zyrax.voice.pi_boundary",
+            session_id=self._session.session_id if self._session else None,
+            message="voice transcription received",
+            category=CATEGORY_VOICE,
+            data={"text_length": len(text), "input_channel": "voice"},
+        )
 
         if self._session is None:
             await self._emit_notice("[ZYRAX: Pi session is not available]", direction)

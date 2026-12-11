@@ -17,6 +17,16 @@ from typing import Any, Callable, Dict, List, Optional
 
 from zyrax.core.pi_client import PiRpcClient, PiRpcError
 from zyrax.utils.logger import get_logger
+from zyrax.observability import (
+    emit_event_sync,
+    EV_SESSION_STARTED,
+    EV_SESSION_CLOSED,
+    EV_REQUEST_SUBMITTED,
+    EV_REQUEST_BUSY,
+    EV_EXECUTION_COMPLETED,
+    EV_EXECUTION_FAILED,
+    EV_EXECUTION_CANCELLED,
+)
 
 RequestResult = Dict[str, Any]
 
@@ -44,20 +54,23 @@ class Session:
         component: str = "zyrax.core.session",
     ) -> None:
         self.session_id = session_id
+        self.component = component
         self.client = PiRpcClient(
             cli_path=cli_path,
             cwd=cwd,
             provider=provider,
             model=model,
-            component=component,
+            component=self.component,
             session_id=session_id,
         )
         self.state = self.IDLE
         self._state_lock = threading.Lock()
         self._execution_id: Optional[str] = None
         self._request_id: Optional[str] = None
+        self._cancel_event_emitted = False
+        self._cancel_event_lock = threading.Lock()
         self.logger = get_logger(
-            component=component,
+            component=self.component,
             session_id=session_id,
         )
         self._collector: Optional["_EventCollector"] = None
@@ -93,6 +106,13 @@ class Session:
             "session_started",
             data={"event_type": "session_started", "provider": self.client.provider, "model": self.client.model},
         )
+        emit_event_sync(
+            EV_SESSION_STARTED,
+            component=self.component,
+            session_id=self.session_id,
+            message="session started",
+            data={"provider": self.client.provider, "model": self.client.model},
+        )
 
     def is_idle(self) -> bool:
         with self._state_lock:
@@ -109,6 +129,12 @@ class Session:
             self.state = self.CLOSED
         self.client.stop(timeout=timeout)
         self.logger.info("session_closed", data={"event_type": "session_closed"})
+        emit_event_sync(
+            EV_SESSION_CLOSED,
+            component=self.component,
+            session_id=self.session_id,
+            message="session closed",
+        )
 
 
     # ------------------------------------------------------------ request flow
@@ -137,6 +163,15 @@ class Session:
                         "state": self.state,
                     },
                 )
+                emit_event_sync(
+                    EV_REQUEST_BUSY,
+                    component=self.component,
+                    session_id=self.session_id,
+                    request_id=request_id,
+                    execution_id=execution_id,
+                    message="request rejected: session busy",
+                    data={"input_channel": input_channel, "state": self.state},
+                )
                 return {
                     "session_id": self.session_id,
                     "request_id": request_id,
@@ -150,6 +185,7 @@ class Session:
             self._request_done.clear()
             self._execution_id = execution_id
             self._request_id = request_id
+            self._cancel_event_emitted = False
 
             # One collector owns the complete execution lifecycle.
             collector = _EventCollector(on_delta=on_text_delta)
@@ -178,6 +214,15 @@ class Session:
                 "prompt_length": len(message),
             },
         )
+        emit_event_sync(
+            EV_REQUEST_SUBMITTED,
+            component=self.component,
+            session_id=self.session_id,
+            request_id=request_id,
+            execution_id=execution_id,
+            message="request submitted",
+            data={"input_channel": input_channel, "prompt_length": len(message)},
+        )
 
         try:
             response = self.client.prompt(
@@ -199,10 +244,27 @@ class Session:
                         "error": result["error"],
                     },
                 )
+                emit_event_sync(
+                    EV_EXECUTION_FAILED,
+                    component=self.component,
+                    session_id=self.session_id,
+                    request_id=request_id,
+                    execution_id=execution_id,
+                    message="prompt rejected",
+                    data={"error": result["error"]},
+                )
                 return result
 
             if result["disposition"] == "handled":
                 result["status"] = "completed"
+                emit_event_sync(
+                    EV_EXECUTION_COMPLETED,
+                    component=self.component,
+                    session_id=self.session_id,
+                    request_id=request_id,
+                    execution_id=execution_id,
+                    message="execution completed (disposition handled)",
+                )
                 return result
 
             settled = collector.wait(timeout=timeout)
@@ -240,6 +302,43 @@ class Session:
                     "output_length": len(result["final_text"]),
                 },
             )
+            if result["status"] == "completed":
+                emit_event_sync(
+                    EV_EXECUTION_COMPLETED,
+                    component=self.component,
+                    session_id=self.session_id,
+                    request_id=request_id,
+                    execution_id=execution_id,
+                    message="execution completed",
+                    data={"output_length": len(result["final_text"])},
+                )
+            elif result["status"] == "cancelled":
+                with self._cancel_event_lock:
+                    if not self._cancel_event_emitted:
+                        self._cancel_event_emitted = True
+                        should_emit = True
+                    else:
+                        should_emit = False
+                if should_emit:
+                    emit_event_sync(
+                        EV_EXECUTION_CANCELLED,
+                        component=self.component,
+                        session_id=self.session_id,
+                        request_id=request_id,
+                        execution_id=execution_id,
+                        message="execution cancelled",
+                        data={"error": result.get("error"), "status": result["status"]},
+                    )
+            else:
+                emit_event_sync(
+                    EV_EXECUTION_FAILED,
+                    component=self.component,
+                    session_id=self.session_id,
+                    request_id=request_id,
+                    execution_id=execution_id,
+                    message="execution failed",
+                    data={"error": result.get("error"), "status": result["status"]},
+                )
 
         except PiRpcError as exc:
             result["error"] = str(exc)
@@ -386,6 +485,28 @@ class Session:
                     "reset_error": reset_error,
                 },
             )
+            if confirmed:
+                with self._cancel_event_lock:
+                    if not self._cancel_event_emitted:
+                        self._cancel_event_emitted = True
+                        should_emit = True
+                    else:
+                        should_emit = False
+                if should_emit:
+                    emit_event_sync(
+                        EV_EXECUTION_CANCELLED,
+                        component=self.component,
+                        session_id=self.session_id,
+                        request_id=request_id,
+                        execution_id=execution_id,
+                        message="execution cancelled",
+                        data={
+                            "abort_success": abort_success,
+                            "settled": settled,
+                            "aborted": aborted,
+                            "conversation_reset": reset_success,
+                        },
+                    )
 
             return {
                 "session_id": self.session_id,

@@ -117,9 +117,12 @@ async def emit_event(
     """Asynchronously emit an observability event.
 
     Must be called from within a running asyncio event loop. Returns
-    True if enqueued, False if dropped due to queue overflow.
+    True if enqueued, False if dropped due to queue overflow or if the
+    worker is not started.
     """
     worker = get_observability_worker()
+    if not worker.is_started:
+        return False
     event = ObservabilityEvent(
         event_type=event_type,
         component=component,

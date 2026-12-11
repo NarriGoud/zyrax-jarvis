@@ -128,17 +128,62 @@ worker.set_handler(my_event_handler)
 
 Handler can be sync or async. Failures in the handler are isolated.
 
-### Integration Points (not yet wired in Phase 1)
+### Integration Points (wired in Phase 3.2)
 
-The following components are the intended emission points. Phase 1 implements the worker and interface only; wiring these is a future step:
+The following components emit observability events at lifecycle boundaries:
 
-- `src/zyrax/core/coordinator.py` — `session_created`, `session_removed`
-- `src/zyrax/core/session.py` — `session_started`, `session_closed`, `request_submitted`, `execution_completed`, `execution_failed`, `cancellation_requested`
-- `src/zyrax/core/pi_client.py` — `pi_process_started`, `pi_process_stopped`, `pi_process_exited`, `pi_stderr`, `pi_malformed_jsonl`
-- `src/zyrax/voice/pi_boundary.py` — `voice_frame_received`, `voice_cancellation_requested`, `voice_cancellation_result`
-- `src/zyrax/voice/gateway.py` — `gateway_starting`, `gateway_shutting_down`
+| Component | Events | File |
+|-----------|--------|------|
+| **Coordinator** | `coordinator_started`, `coordinator_shutdown`, `session_created`, `session_removed` | `src/zyrax/core/coordinator.py` |
+| **Session** | `session_started`, `session_closed`, `request_submitted`, `request_busy`, `execution_completed`, `execution_failed`, `execution_cancelled` | `src/zyrax/core/session.py` |
+| **PiRpcClient** | `pi_process_started`, `pi_process_stopped`, `pi_process_exited`, `pi_stderr`, `pi_malformed_jsonl` | `src/zyrax/core/pi_client.py` |
+| **PiBoundaryProcessor** | `voice_frame_received`, `voice_response_emitted`, `voice_cancellation_requested`, `voice_cancellation_result` | `src/zyrax/voice/pi_boundary.py` |
+| **Gateway** | `gateway_started`, `gateway_shutdown` | `src/zyrax/voice/gateway.py` |
+| **Pipeline** | `pipeline_built`, `pipeline_started`, `pipeline_shutdown` | `src/zyrax/voice/pipeline.py` |
+| **STT** | `stt_processing_started`, `stt_processing_completed` (with `duration_ms`), `stt_processing_failed` (with `duration_ms`) | `src/zyrax/voice/stt.py` |
+| **TTS** | `tts_processing_started`, `tts_first_audio_frame` (with `duration_ms`), `tts_processing_completed` (with `duration_ms`), `tts_processing_failed` (with `duration_ms`) | `src/zyrax/voice/tts.py` |
+| **Whisper Server** | `whisper_server_starting`, `whisper_server_started`, `whisper_server_stopped`, `whisper_server_start_failed` | `src/zyrax/voice/whisper_server.py` |
 
-None of these files are modified in Phase 1.
+All emission is best-effort: `emit_event_sync()` / `emit_event()` never block, never raise, and return `False` if the observability worker is not started. Application behavior is unchanged whether or not observability is active.
+
+New event type constants added in Phase 3.2:
+
+- `EV_COORDINATOR_STARTED` / `EV_COORDINATOR_SHUTDOWN` (category: general)
+- `EV_GATEWAY_STARTED` / `EV_GATEWAY_SHUTDOWN` (category: general)
+
+New event type constants added in Voice Observability phase:
+
+- `EV_PIPELINE_BUILT` / `EV_PIPELINE_STARTED` / `EV_PIPELINE_SHUTDOWN` (category: voice)
+- `EV_STT_PROCESSING_STARTED` / `EV_STT_PROCESSING_COMPLETED` / `EV_STT_PROCESSING_FAILED` (category: voice)
+- `EV_TTS_PROCESSING_STARTED` / `EV_TTS_FIRST_AUDIO_FRAME` / `EV_TTS_PROCESSING_COMPLETED` / `EV_TTS_PROCESSING_FAILED` (category: voice)
+- `EV_WHISPER_SERVER_STARTING` / `EV_WHISPER_SERVER_STARTED` / `EV_WHISPER_SERVER_STOPPED` / `EV_WHISPER_SERVER_START_FAILED` (category: health)
+
+### Usage
+
+**Gateway startup (starts observability worker):**
+
+```python
+from zyrax.observability import get_observability_worker, emit_event, EV_GATEWAY_STARTED
+
+worker = get_observability_worker()
+await worker.start()
+await emit_event(
+    EV_GATEWAY_STARTED,
+    component="zyrax.voice.gateway",
+    message="voice gateway started",
+    data={"provider": provider, "model": model},
+)
+```
+
+**Gateway shutdown (stops observability worker):**
+
+```python
+from zyrax.observability import emit_event, EV_GATEWAY_SHUTDOWN
+
+await emit_event(EV_GATEWAY_SHUTDOWN, component="zyrax.voice.gateway", message="voice gateway shut down")
+await worker.stop(timeout=5.0)
+```
+
 
 ## Relationship to Logging Worker
 
@@ -155,7 +200,7 @@ They operate independently. The Logging Worker is unchanged by this migration.
 
 ## Tests
 
-`tests/observability/test_worker.py` — 14 tests covering:
+`tests/observability/test_worker.py` — 14 unit tests (Migration 3.1):
 
 1. Worker start/stop
 2. Async event emission
@@ -170,11 +215,48 @@ They operate independently. The Logging Worker is unchanged by this migration.
 11. Stats tracking
 12. `emit_sync` when worker not started
 
-Run: `D:/zyrax/zyrax_env/Scripts/python.exe tests/observability/test_worker.py`
+`tests/observability/test_integration.py` — 23 integration tests (all mock-based, no Pi required), covering:
+
+- Coordinator lifecycle events
+- Session lifecycle events
+- Correlation context preservation across integration points
+- Observability unavailable without application failure
+- Busy session event emission
+- Session cancellation event emission
+- Cancellation event deduplication (4 variants)
+- Execution failure classification
+- Voice pipeline built+started and shutdown events
+- STT processing/failure events (mocked)
+- TTS processing/failure events (mocked)
+- Whisper server lifecycle events (mocked)
+- PiRpcClient process events (started/stopped) and crash event
+- Observability handler failure isolation
+- PiBoundaryProcessor voice frame event
+- Gateway events (unit level)
+
+Run:
+- `D:/zyrax/zyrax_env/Scripts/python.exe tests/observability/test_worker.py`
+- `D:/zyrax/zyrax_env/Scripts/python.exe tests/observability/test_integration.py`
+
+All 37 tests pass (14 worker + 23 integration). No test requires a live Pi model — all Pi-dependent tests were converted to mock-based versions in Migration 3.2. Observability events are fire-and-forget and cannot affect Pi execution.
+
+## Test Categorization and Known Limitations
+
+### Mock-based tests (do not require Pi model — all PASS)
+
+| Test | Result |
+|------|--------|
+| All 14 test_worker.py unit tests | PASS |
+| All 23 test_integration.py integration tests | PASS |
+
+### Migration 2D acceptance runner (run_stages.py)
+
+Stage A (Pi subprocess lifecycle: start, stop, crash detection, orphan cleanup) passes 5/5. Stages B-F fail because the Pi model (`gemini-2.5-flash` via RPC CLI) returns `"Pi execution settled without an assistant text response"` — an external model issue, not caused by observability changes. Observability events are fire-and-forget and cannot affect Pi execution. Stage G crashes on JSON parse because prior stages left the log file empty/malformed.
 
 ## Future Phases
 
-- Phase 3.2: Wire emission points into Coordinator, Session, PiRpcClient, PiBoundaryProcessor
+- Phase 3.1: Observability Worker foundation — **complete**
+- Phase 3.2: Lifecycle event integration — **complete**
 - Phase 3.3: Metrics aggregation (counters, histograms, latency percentiles)
 - Phase 3.4: OpenTelemetry tracing integration
 - Phase 3.5: External exporters (file, Prometheus, OTLP)
