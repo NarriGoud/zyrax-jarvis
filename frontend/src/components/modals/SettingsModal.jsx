@@ -22,6 +22,11 @@ import {
 import { APPROVAL_OPTIONS, EFFORT_OPTIONS, MODEL_OPTIONS } from '../../constants/index.js';
 import { WaveformIcon } from '../../icons/CustomIcons.jsx';
 import { SettingsToggle } from '../shared/SettingsToggle.jsx';
+import { PiModelsProvidersView } from '../settings/PiModelsProvidersView.jsx';
+import { PiSkillsView } from '../settings/PiSkillsView.jsx';
+import { PiPluginsView } from '../settings/PiPluginsView.jsx';
+import { PiMcpView } from '../settings/PiMcpView.jsx';
+import { PiSubagentsView } from '../settings/PiSubagentsView.jsx';
 
 export function SettingsModal({
   isOpen,
@@ -85,18 +90,15 @@ export function SettingsModal({
   const primaryNav = [
     { id: 'general', label: 'General', icon: Settings },
     { id: 'voice', label: 'Voice & Audio', icon: WaveformIcon },
-    { id: 'personalization', label: 'Personalization', icon: User },
     { id: 'memory', label: 'Memory', icon: BookOpen, badge: memories.length },
-    { id: 'connectors', label: 'Connectors', icon: Plug, badge: activeConnectorsCount },
-    { id: 'project-knowledge', label: 'Project knowledge', icon: Folder }
   ];
 
   const runtimeNav = [
     { id: 'mcp', label: 'MCP', icon: Server, badge: mcpServers.length },
-    { id: 'models', label: 'Models', icon: Cpu },
-    { id: 'providers', label: 'Providers', icon: Cloud },
+    { id: 'models', label: 'Models & Providers', icon: Cpu },
     { id: 'agents', label: 'Agents', icon: Bot },
     { id: 'skills', label: 'Skills', icon: Zap },
+    { id: 'plugins', label: 'Plugins', icon: Plug },
     { id: 'subagents', label: 'SubAgents', icon: GitBranch },
     { id: 'permissions', label: 'Permissions', icon: Shield }
   ];
@@ -239,6 +241,9 @@ export function SettingsModal({
         );
 
       case 'mcp':
+        return <PiMcpView darkMode={true} />;
+
+      case 'mcp-legacy':
         return (
           <div className="space-y-4">
             <form
@@ -272,63 +277,23 @@ export function SettingsModal({
           </div>
         );
 
-      case 'models':
-        return (
-          <div className="space-y-5">
-            <div className="p-3.5 rounded-xl bg-[#18181c] border border-[#28282e] flex items-center justify-between">
-              <div className="text-sm font-medium text-white">Default Reasoning Effort</div>
-              <div className="inline-flex p-1 rounded-xl bg-[#121214] border border-[#28282e] text-xs">
-                {EFFORT_OPTIONS.map((lvl) => (
-                  <button key={lvl} type="button" onClick={() => setDefaultEffort(lvl)} className={`px-3 py-1 rounded-lg ${defaultEffort === lvl ? 'bg-[#2a2a30] text-white' : 'text-zinc-400'}`}>
-                    {lvl}
-                  </button>
-                ))}
-              </div>
-            </div>
-            <div className="space-y-2">
-              {MODEL_OPTIONS.map((m) => (
-                <div key={m.id} className="p-3.5 rounded-xl bg-[#18181c] border border-[#28282e] flex items-center justify-between">
-                  <div>
-                    <div className="text-sm font-medium text-white">{m.name}</div>
-                    <div className="text-xs text-zinc-400">{m.provider} · {m.context}</div>
-                  </div>
-                  <SettingsToggle
-                    checked={enabledModelIds.includes(m.id)}
-                    onChange={(val) => {
-                      if (!val && enabledModelIds.length <= 1) return;
-                      setEnabledModelIds((prev) => (val ? [...prev, m.id] : prev.filter((id) => id !== m.id)));
-                    }}
-                  />
-                </div>
-              ))}
-            </div>
-          </div>
-        );
+      case 'mcp':
+        return <PiMcpView darkMode={true} />;
 
-      case 'providers':
-        return (
-          <div className="space-y-3">
-            {providers.map((p) => (
-              <div key={p.id} className="p-4 rounded-xl bg-[#18181c] border border-[#28282e] space-y-2.5">
-                <div className="flex items-center justify-between">
-                  <span className="text-sm font-semibold text-white">{p.name}</span>
-                  <span className="text-[11px] font-mono text-emerald-400">{p.status}</span>
-                </div>
-                <div className="flex items-center gap-2">
-                  <input
-                    type={revealedKeys[p.id] ? 'text' : 'password'}
-                    value={p.apiKey}
-                    onChange={(e) => setProviders((prev) => prev.map((item) => (item.id === p.id ? { ...item, apiKey: e.target.value } : item)))}
-                    className="flex-1 px-3 py-1.5 rounded-lg bg-[#121214] border border-[#2a2a30] text-xs font-mono text-zinc-200 outline-none"
-                  />
-                  <button type="button" onClick={() => setRevealedKeys((prev) => ({ ...prev, [p.id]: !prev[p.id] }))} className="p-2 rounded-lg bg-[#24242a] text-zinc-400 hover:text-white">
-                    {revealedKeys[p.id] ? <EyeOff className="w-3.5 h-3.5" /> : <Eye className="w-3.5 h-3.5" />}
-                  </button>
-                </div>
-              </div>
-            ))}
-          </div>
-        );
+      case 'mcp-legacy':
+        return <PiMcpView darkMode={true} />;
+
+      case 'skills':
+        return <PiSkillsView darkMode={true} />;
+
+      case 'plugins':
+        return <PiPluginsView darkMode={true} />;
+
+      case 'subagents':
+        return <PiSubagentsView darkMode={true} />;
+
+      case 'models':
+        return <PiModelsProvidersView darkMode={true} mode="models" />;
 
       case 'agents':
         return (
@@ -472,17 +437,12 @@ export function SettingsModal({
 
   return (
     <div className="fixed inset-0 z-50 bg-black/75 backdrop-blur-xs flex items-center justify-center p-2 sm:p-4">
-      <div className="w-full max-w-4xl h-[88dvh] sm:h-[620px] rounded-2xl bg-[#141416] border border-[#28282e] text-zinc-200 shadow-2xl flex flex-col md:flex-row overflow-hidden">
-        <div className="md:w-60 bg-[#111113] border-b md:border-b-0 md:border-r border-[#242429] flex flex-col shrink-0">
-          <div className="px-4 py-3.5 flex items-center justify-between">
-            <span className="text-sm font-semibold text-white">Settings</span>
-            <button type="button" onClick={onClose} className="md:hidden p-1.5 rounded-lg text-zinc-400 hover:text-white">
-              <X className="w-4 h-4" />
-            </button>
-          </div>
+      <div className="w-full max-w-[1440px] h-[85dvh] rounded-2xl bg-[#141416] border border-[#28282e] text-zinc-200 shadow-2xl flex flex-col overflow-hidden">
+        <div className="bg-[#111113] border-b border-[#242429] px-4 flex items-center gap-4 shrink-0">
+          <span className="text-sm font-semibold text-white py-4 shrink-0">Settings</span>
 
-          <div className="flex md:flex-col overflow-x-auto md:overflow-y-auto px-2.5 pb-2.5 md:pb-4 gap-1 no-scrollbar flex-1">
-            {primaryNav.map((tab) => {
+          <div className="flex items-center overflow-x-auto gap-1 no-scrollbar flex-1">
+            {[...primaryNav, ...runtimeNav].map((tab) => {
               const Icon = tab.icon;
               const active = activeTab === tab.id;
               return (
@@ -490,58 +450,27 @@ export function SettingsModal({
                   key={tab.id}
                   type="button"
                   onClick={() => setActiveTab(tab.id)}
-                  className={`flex items-center justify-between gap-2 px-3 py-2 rounded-xl text-xs font-medium whitespace-nowrap transition-colors ${
-                    active ? 'bg-[#232328] text-white' : 'text-zinc-400 hover:text-zinc-200 hover:bg-[#1a1a1e]'
+                  className={`relative flex items-center gap-2 px-3 py-4 text-sm font-medium whitespace-nowrap transition-colors ${
+                    active ? 'text-white' : 'text-zinc-400 hover:text-zinc-200'
                   }`}
                 >
-                  <span className="flex items-center gap-2.5">
-                    <Icon className="w-3.5 h-3.5 shrink-0" />
-                    <span>{tab.label}</span>
-                  </span>
+                  <Icon className="w-4 h-4 shrink-0" />
+                  <span>{tab.label}</span>
                   {tab.badge !== undefined && <span className="text-[11px] text-zinc-500">{tab.badge}</span>}
-                </button>
-              );
-            })}
-
-            <div className="hidden md:block my-2 border-t border-[#242429]" />
-
-            {runtimeNav.map((tab) => {
-              const Icon = tab.icon;
-              const active = activeTab === tab.id;
-              return (
-                <button
-                  key={tab.id}
-                  type="button"
-                  onClick={() => setActiveTab(tab.id)}
-                  className={`flex items-center justify-between gap-2 px-3 py-2 rounded-xl text-xs font-medium whitespace-nowrap transition-colors ${
-                    active ? 'bg-[#232328] text-white' : 'text-zinc-400 hover:text-zinc-200 hover:bg-[#1a1a1e]'
-                  }`}
-                >
-                  <span className="flex items-center gap-2.5">
-                    <Icon className="w-3.5 h-3.5 shrink-0" />
-                    <span>{tab.label}</span>
-                  </span>
-                  {tab.badge !== undefined && <span className="text-[11px] text-zinc-500">{tab.badge}</span>}
+                  {active && <span className="absolute bottom-0 left-3 right-3 h-0.5 rounded-full bg-sky-400" />}
                 </button>
               );
             })}
           </div>
 
-          <div className="hidden md:flex items-center gap-2.5 p-3.5 border-t border-[#242429]">
-            <div className="w-8 h-8 rounded-full bg-[#242429] text-xs font-semibold text-white flex items-center justify-center">NR</div>
-            <div className="min-w-0">
-              <div className="text-xs font-medium text-white truncate">Narendra</div>
-              <div className="text-[11px] text-zinc-500">Local Desktop</div>
-            </div>
-          </div>
+          <button type="button" onClick={onClose} className="p-1.5 rounded-lg text-zinc-400 hover:text-white shrink-0">
+            <X className="w-4 h-4" />
+          </button>
         </div>
 
         <div className="flex-1 flex flex-col min-w-0">
           <div className="px-5 sm:px-7 pt-5 pb-3 flex items-center justify-between">
             <h2 className="text-lg font-semibold text-white">{currentTabObj.label}</h2>
-            <button type="button" onClick={onClose} className="hidden md:flex p-1.5 rounded-lg text-zinc-400 hover:text-white hover:bg-[#222227]">
-              <X className="w-4 h-4" />
-            </button>
           </div>
           <div className="flex-1 overflow-y-auto px-5 sm:px-7 pb-6">{renderTabContent()}</div>
         </div>

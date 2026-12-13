@@ -329,6 +329,7 @@ export function ComposerTriggerMenu() {
 export function ComposerAttach() {
   const { addAttachment, darkMode } = useContext(ComposerContext);
   const [open, setOpen] = useState(false);
+  const [modelSearch, setModelSearch] = useState('');
   const containerRef = useRef(null);
   const fileInputRef = useRef(null);
 
@@ -422,6 +423,7 @@ export function ComposerModelSelector() {
   } = useContext(ComposerContext);
 
   const [open, setOpen] = useState(false);
+  const [modelSearch, setModelSearch] = useState('');
   const containerRef = useRef(null);
   const ModelIcon = model.icon;
 
@@ -434,7 +436,12 @@ export function ComposerModelSelector() {
     return () => document.removeEventListener('mousedown', onOutside);
   }, [open]);
 
-  const providers = Array.from(new Set(availableModels.map((m) => m.provider)));
+  const filteredModels = availableModels.filter((m) => {
+    const q = modelSearch.trim().toLowerCase();
+    if (!q) return true;
+    return (m.name || '').toLowerCase().includes(q) || (m.id || '').toLowerCase().includes(q);
+  });
+  const providers = Array.from(new Set(filteredModels.map((m) => m.provider)));
 
   return (
     <div ref={containerRef} className="relative min-w-0">
@@ -459,10 +466,24 @@ export function ComposerModelSelector() {
             darkMode ? 'bg-[#202023] border-[#323238] text-zinc-200' : 'bg-white border-zinc-200 text-zinc-800'
           }`}
         >
+          <div className="px-1.5 pb-2 mb-1.5 border-b border-[#2e2e34]">
+            <input
+              type="text"
+              value={modelSearch}
+              onChange={(e) => setModelSearch(e.target.value)}
+              placeholder="Search models..."
+              className={`w-full px-2.5 py-1.5 rounded-lg border text-xs outline-none ${
+                darkMode
+                  ? 'bg-[#161618] border-[#323238] text-white placeholder-zinc-500'
+                  : 'bg-zinc-50 border-zinc-200 text-zinc-900 placeholder-zinc-400'
+              }`}
+            />
+          </div>
+          <div className="max-h-56 overflow-y-auto pr-0.5">
           {providers.map((providerName) => (
             <div key={providerName} className="mb-1.5">
               <div className="px-2.5 py-1 text-[10px] font-semibold uppercase tracking-wider text-zinc-500">{providerName}</div>
-              {availableModels
+              {filteredModels
                 .filter((m) => m.provider === providerName)
                 .map((m) => {
                   const Icon = m.icon;
@@ -495,6 +516,10 @@ export function ComposerModelSelector() {
                 })}
             </div>
           ))}
+          {filteredModels.length === 0 && (
+            <div className="px-2.5 py-3 text-center text-zinc-500">No models found</div>
+          )}
+          </div>
 
           <div className="my-1.5 border-t border-[#2c2c32]" />
           <div className="px-2.5 py-1 text-[10px] font-semibold uppercase tracking-wider text-zinc-500">Effort</div>
@@ -541,6 +566,7 @@ export function ComposerModelSelector() {
 export function ComposerApprovalSelector() {
   const { approvalMode, setApprovalMode, darkMode } = useContext(ComposerContext);
   const [open, setOpen] = useState(false);
+  const [modelSearch, setModelSearch] = useState('');
   const containerRef = useRef(null);
   const current = APPROVAL_OPTIONS.find((a) => a.id === approvalMode) || APPROVAL_OPTIONS[0];
 

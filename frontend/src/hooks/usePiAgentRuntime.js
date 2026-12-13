@@ -44,6 +44,46 @@ export function usePiAgentRuntime({ baseUrl = 'http://127.0.0.1:8787' } = {}) {
     return res.json();
   }, [baseUrl]);
 
+  const getPiSkills = useCallback(async () => {
+    const res = await fetch(`${baseUrl}/settings/pi/skills`);
+    if (!res.ok) throw new Error(`Pi skills HTTP ${res.status}`);
+    return res.json();
+  }, [baseUrl]);
+
+  const getPiPlugins = useCallback(async () => {
+    const res = await fetch(`${baseUrl}/settings/pi/plugins`);
+    if (!res.ok) throw new Error(`Pi plugins HTTP ${res.status}`);
+    return res.json();
+  }, [baseUrl]);
+
+  const getPiModels = useCallback(
+    async (refresh = false) => {
+      const res = await fetch(`${baseUrl}/settings/pi/models${refresh ? '?refresh=true' : ''}`);
+      if (!res.ok) throw new Error(`Pi models HTTP ${res.status}`);
+      return res.json();
+    },
+    [baseUrl]
+  );
+
+  const getPiProviders = useCallback(async () => {
+    const res = await fetch(`${baseUrl}/settings/pi/providers`);
+    if (!res.ok) throw new Error(`Pi providers HTTP ${res.status}`);
+    return res.json();
+  }, [baseUrl]);
+
+  const setPiDefaultModel = useCallback(
+    async ({ provider, modelId }) => {
+      const res = await fetch(`${baseUrl}/settings/pi/models/default`, {
+        method: 'PUT',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ provider, model_id: modelId })
+      });
+      if (!res.ok) throw new Error(`Set default model HTTP ${res.status}`);
+      return res.json();
+    },
+    [baseUrl]
+  );
+
   const listSessions = useCallback(async () => {
     const res = await fetch(`${baseUrl}/sessions`);
     if (!res.ok) throw new Error(`List sessions HTTP ${res.status}`);
@@ -191,6 +231,11 @@ export function usePiAgentRuntime({ baseUrl = 'http://127.0.0.1:8787' } = {}) {
     getAppSettings,
     patchAppSettings,
     getPiMcp,
+    getPiSkills,
+    getPiPlugins,
+    getPiModels,
+    getPiProviders,
+    setPiDefaultModel,
     listSessions,
     createSession,
     deleteSession,

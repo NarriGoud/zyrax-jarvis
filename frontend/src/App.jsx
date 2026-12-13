@@ -67,7 +67,20 @@ export default function App() {
 
   const darkMode = themeMode === 'dark' ? true : themeMode === 'light' ? false : systemPrefersDark;
 
-  const [activeNav, setActiveNav] = useState('workspace');
+  const [activeNav, setActiveNav] = useState(() => {
+    try {
+      return localStorage.getItem('zyrax.activeNav') || 'workspace';
+    } catch {
+      return 'workspace';
+    }
+  });
+  useEffect(() => {
+    try {
+      localStorage.setItem('zyrax.activeNav', activeNav);
+    } catch {
+      // ignore storage errors
+    }
+  }, [activeNav]);
   const [leftSidebarOpen, setLeftSidebarOpen] = useState(() => (typeof window !== 'undefined' ? window.innerWidth >= 1024 : true));
   const [rightPanelOpen, setRightPanelOpen] = useState(false);
   const [rightPanelTab, setRightPanelTab] = useState('browser');
@@ -81,8 +94,39 @@ export default function App() {
   const [shareModalOpen, setShareModalOpen] = useState(false);
   const [copiedShare, setCopiedShare] = useState(false);
 
-  const [sessions, setSessions] = useState([]);
-  const [activeSessionId, setActiveSessionId] = useState(null);
+  const [sessions, setSessions] = useState(() => {
+    try {
+      const raw = localStorage.getItem('zyrax.sessions');
+      return raw ? JSON.parse(raw) : [];
+    } catch {
+      return [];
+    }
+  });
+  const [activeSessionId, setActiveSessionId] = useState(() => {
+    try {
+      return localStorage.getItem('zyrax.activeSessionId') || null;
+    } catch {
+      return null;
+    }
+  });
+  const [visibleSessionCount, setVisibleSessionCount] = useState(10);
+
+  useEffect(() => {
+    try {
+      localStorage.setItem('zyrax.sessions', JSON.stringify(sessions));
+    } catch {
+      // ignore storage quota errors
+    }
+  }, [sessions]);
+
+  useEffect(() => {
+    try {
+      if (activeSessionId) localStorage.setItem('zyrax.activeSessionId', activeSessionId);
+      else localStorage.removeItem('zyrax.activeSessionId');
+    } catch {
+      // ignore
+    }
+  }, [activeSessionId]);
   const [backendStatus, setBackendStatus] = useState('connecting');
   const {
     checkHealth,
@@ -90,6 +134,7 @@ export default function App() {
     getAppSettings,
     patchAppSettings,
     getPiMcp,
+    getPiModels,
     listSessions,
     createSession,
     deleteSession,
@@ -118,7 +163,13 @@ export default function App() {
   const [showThinking, setShowThinking] = useState(false);
   const [showCostPerMessage, setShowCostPerMessage] = useState(true);
 
-  const [selectedModel, setSelectedModel] = useState(MODEL_OPTIONS[0]);
+  const [selectedModel, setSelectedModel] = useState({
+    id: 'gemini-2.5-flash',
+    name: 'gemini-2.5-flash',
+    provider: 'GOOGLE',
+    icon: Sparkles
+  });
+  const [piModels, setPiModels] = useState([]);
   const [selectedEffort, setSelectedEffort] = useState('Medium');
   const [webSearchEnabled, setWebSearchEnabled] = useState(true);
   const [memoryEnabled, setMemoryEnabled] = useState(true);
@@ -189,7 +240,7 @@ export default function App() {
   const messagesEndRef = useRef(null);
 
   const activeSession = sessions.find((s) => s.id === activeSessionId) || sessions[0];
-  const availableModels = MODEL_OPTIONS.filter((m) => enabledModelIds.includes(m.id));
+  const availableModels = piModels.length > 0 ? piModels : [selectedModel];
 
   useEffect(() => {
     if (!headerMenuOpen) return;
@@ -302,10 +353,26 @@ export default function App() {
         );
       })
       .catch(() => {});
+    getPiModels()
+      .then((res) => {
+        if (cancelled || !Array.isArray(res?.models)) return;
+        const mapped = res.models.map((m) => ({
+          id: m.id,
+          name: m.name || m.id,
+          provider: (m.provider || 'pi').toUpperCase(),
+          icon: Sparkles
+        }));
+        if (mapped.length > 0) {
+          setPiModels(mapped);
+          const def = mapped.find((m) => m.id === res.default_model) || mapped[0];
+          setSelectedModel(def);
+        }
+      })
+      .catch(() => {});
     return () => {
       cancelled = true;
     };
-  }, [getAppSettings, getPiMcp]);
+  }, [getAppSettings, getPiMcp, getPiModels]);
 
   useEffect(() => {
     if (activeNav !== 'system') return;
@@ -826,7 +893,7 @@ export default function App() {
           </div>
 
           <div className="flex-1 overflow-y-auto px-2.5 space-y-1">
-            {filteredSessions.map((sess) => {
+            {filteredSessions.slice(0, visibleSessionCount).map((sess) => {
               const active = sess.id === activeSessionId && activeNav === 'workspace';
               return (
                 <div
@@ -1202,7 +1269,7 @@ export default function App() {
                     );
                   }
 
-                  const ModelIcon = selectedModel.icon;
+                  const ModelIcon = selectedModel?.icon || Sparkles;
                   return (
                     <div
                       key={msg.id}
@@ -1257,13 +1324,8 @@ export default function App() {
                           {msg.toolCalls && msg.toolCalls.length > 0 && (
                             <div className="space-y-2 mb-3">
                               {msg.toolCalls.map((tc) => (
-                                <button
+                                <div
                                   key={tc.id}
-                                  type="button"
-                                  onClick={() => {
-                                    setRightPanelTab(tc.type === 'terminal' ? 'terminal' : 'browser');
-                                    setRightPanelOpen(true);
-                                  }}
                                   className={`w-full p-2.5 rounded-xl border flex items-center justify-between gap-2.5 text-left transition-colors ${
                                     darkMode ? 'bg-[#121214] border-[#26262c] hover:border-[#383842]' : 'bg-zinc-50 border-zinc-200 hover:border-zinc-300'
                                   }`}
@@ -1284,7 +1346,7 @@ export default function App() {
                                     <span>{tc.duration}</span>
                                     <CheckCircle2 className="w-3.5 h-3.5 text-emerald-400" />
                                   </div>
-                                </button>
+                                </div>
                               ))}
                             </div>
                           )}

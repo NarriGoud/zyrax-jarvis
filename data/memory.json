@@ -1,0 +1,235 @@
+{
+  "memories": [
+    {
+      "id": "mem_49d568a4",
+      "content": "I prefer dark roast coffee.",
+      "category": "preference",
+      "confidence": 0.9,
+      "importance": 0.7,
+      "source_session": "",
+      "created_at": "2026-07-10T04:07:50.614161+00:00",
+      "last_accessed": "2026-07-10T04:07:50.614161+00:00",
+      "access_count": 0
+    },
+    {
+      "id": "mem_32055483",
+      "content": "The AI Conversation Analyzer project has these moving parts: (1) Static file server for frontend on port 8080, (2) OpenCode API on port 4472 for session data, (3) Capture Bridge on port 4474 serving capture.jsonl data, (4) Capture Plugin at ~/.config/opencode/plugin/conversation-analyzer-capture.js writing to ~/.local/share/conversation-analyzer/capture/capture.jsonl. The capture plugin uses OpenCode plugin hooks: experimental.chat.system.transform, chat.params, tool.execute.before, tool.execute.after. Plugin SDK is @opencode-ai/plugin v1.17.3. PluginInput provides client, project, directory, worktree, serverUrl, and $ (BunShell). The plugin runs inside OpenCode's Bun runtime.",
+      "category": "project_state",
+      "confidence": 0.95,
+      "importance": 0.9,
+      "source_session": "current",
+      "created_at": "2026-07-14T12:34:06.369581+00:00",
+      "last_accessed": "2026-07-14T12:34:06.369581+00:00",
+      "access_count": 0
+    },
+    {
+      "id": "mem_addb2337",
+      "content": "Conversation Analyzer is now a unified OpenCode plugin at C:\\Users\\Narendra\\.config\\opencode\\plugin\\conversation-analyzer\\ — serves frontend + capture API + backend proxy all on port 4474. Registered in opencode.jsonc. Old standalone capture_bridge.js and separate servers removed.",
+      "category": "project_state",
+      "confidence": 0.95,
+      "importance": 0.9,
+      "source_session": "",
+      "created_at": "2026-07-14T14:04:55.036972+00:00",
+      "last_accessed": "2026-07-14T14:04:55.037968+00:00",
+      "access_count": 0
+    },
+    {
+      "id": "mem_435747ae",
+      "content": "OpenCode plugin model for `ai-conversation-analyzer` (D:\\data\\AI_analyzer): OpenCode does NOT load plugins from the global npm root. It resolves a plugin named in `~/.config/opencode/opencode.jsonc` (`\"plugin\": [...]`) and installs/loads its OWN copy under `~/.cache/opencode/packages/ai-conversation-analyzer[node_modules/ai-conversation-analyzer]` (+ an `@latest` copy). `npm uninstall -g` / `npm install -g` do NOT affect what OpenCode serves — only the cache does. So to apply a code fix live, copy the package files into those cache dirs (and to avoid OpenCode auto-refetching an older npm `latest`, you can set the cached package.json version to match npm's `latest`). Publishing requires `npm login` (browser auth) in an interactive shell — `npm whoami` returns E401 otherwise and publish 404s. True uninstall needs manual cleanup of the cache dirs + the config entry + `~/.local/share/conversation-analyzer` data; `scripts/uninstall.js` (wired as `preuninstall` + `uninstall` npm scripts) removes config entry + cache dirs and prompts (TTY only) before deleting data, keeping data by default when non-interactive.",
+      "category": "project_state",
+      "confidence": 0.9,
+      "importance": 0.8,
+      "source_session": "",
+      "created_at": "2026-07-15T08:53:50.730264+00:00",
+      "last_accessed": "2026-07-15T08:53:50.732267+00:00",
+      "access_count": 0
+    },
+    {
+      "id": "mem_aa1268a3",
+      "content": "Razorpay payment integration completed (Jul 2026). Backend payment.py provides /api/payment/init and /api/payment/verify endpoints using httpOnly cookie auth (api_key). Frontend checkout_modal.{html,css,js} matches login/signup modal aesthetic (dark theme, #00ff88 accent). Key fixes during implementation: Python 3.8 compat (no dict|None syntax), subscription_cleanup_worker alias for firestore_flask.py, lambda wrapper to pass app to background thread worker, CORS added developers.marketmind-hub.in origin. Firestore composite indexes created for plan_status+plan_expiry_at and plan_status+grace_until queries.",
+      "category": "project_state",
+      "confidence": 1.0,
+      "importance": 0.9,
+      "source_session": "",
+      "created_at": "2026-07-21T09:33:51.877190+00:00",
+      "last_accessed": "2026-07-21T09:33:51.878206+00:00",
+      "access_count": 0
+    },
+    {
+      "id": "mem_6d6a7cb8",
+      "content": "MarketMind landing page (marketmind_landing/) is a static marketing site for marketmind-hub.in. Its key messaging goal: both the Developers REST API and MCP use the SAME identity and SAME API key — one account, one key, access both channels. This \"unified identity\" point must be prominently highlighted on the landing page. The page is purely informational/marketing, no auth, no dynamic content.",
+      "category": "project_state",
+      "confidence": 0.95,
+      "importance": 0.9,
+      "source_session": "current",
+      "created_at": "2026-07-22T08:21:53.442944+00:00",
+      "last_accessed": "2026-07-22T08:21:53.442944+00:00",
+      "access_count": 0
+    },
+    {
+      "id": "mem_e453d4af",
+      "content": "MCP Dashboard updated with credit-based usage display: Overview panel now shows MCP Endpoint card, credit-based stat cards (Credits Today/This Month), account card with mini-bars and upgrade CTA. Profile panel has credit mini-bars and upgrade CTA. Quota panel has credit-labeled bars with date metadata and plan limits comparison (Sandbox/Starter/Builder/Scale). Files: remote-mcp-server-authless/public/dashboard.html, js/dashboard.js, css/dashboard.css. loadQuota() now populates overview mini-bars, profile mini-bars, bar color classes (warning/danger), and renderPlanLimits(). Upgrade CTA shows only on free plan.",
+      "category": "project_state",
+      "confidence": 0.95,
+      "importance": 0.9,
+      "source_session": "",
+      "created_at": "2026-07-25T18:16:49.682301+00:00",
+      "last_accessed": "2026-07-25T18:16:49.682301+00:00",
+      "access_count": 0
+    },
+    {
+      "id": "mem_a91e538f",
+      "content": "MCP site audit fixes completed: (1) Added --danger and --mc-cyan CSS variables to style.css :root, (2) contact.html submitContactForm now does real fetch POST to /api/contact with error handling, (3) Removed dead billing toggle code from pricing.js and orphaned CSS from pricing.css, (4) Removed duplicate static footer from dashboard.html, (5) Dashboard copy button now reverts after 2s timeout, (6) docs.html rate limits updated to credit-based model (Sandbox/Starter/Builder/Scale), (7) dashboard.js loadKeys/loadQuota/loadProfile now show error states via showToast and error messages in DOM, (8) Dashboard favicon changed from non-existent favicon.svg to dark_logo.svg.",
+      "category": "project_state",
+      "confidence": 0.95,
+      "importance": 0.9,
+      "source_session": "",
+      "created_at": "2026-07-25T18:32:45.088648+00:00",
+      "last_accessed": "2026-07-25T18:32:45.088648+00:00",
+      "access_count": 0
+    },
+    {
+      "id": "mem_7ea22415",
+      "content": "User preference: never hardcode image count limits in carousels or similar components. The carousel system (carousel.js createCarousel) already dynamically creates slides for however many images are passed. Always use the full set of available images. If 6 images exist, use all 6. If 10, use all 10. Do not artificially trim image arrays.",
+      "category": "preference",
+      "confidence": 0.95,
+      "importance": 0.8,
+      "source_session": "",
+      "created_at": "2026-08-31T12:46:10.968811+00:00",
+      "last_accessed": "2026-08-31T12:46:10.969812+00:00",
+      "access_count": 0
+    },
+    {
+      "id": "mem_d6ccc880",
+      "content": "VNR Infra website has a welcome/enquiry modal (js/enquiry-modal.js) that auto-opens once per visitor (localStorage flag, re-shows every 30 days, 2.5s delay after load). Name/phone/interest/message form, no backend wired yet (confirms locally). z-index 90 (above project modal 70 and section pager 60). Reuses .field/.btn/.form-status styling. Wired in main.js after loadProjects.",
+      "category": "project_state",
+      "confidence": 0.9,
+      "importance": 0.75,
+      "source_session": "",
+      "created_at": "2026-08-31T13:44:56.694393+00:00",
+      "last_accessed": "2026-08-31T13:44:56.694393+00:00",
+      "access_count": 0
+    },
+    {
+      "id": "mem_505c00a8",
+      "content": "VNR Infra website welcome/enquiry modal (js/enquiry-modal.js) now shows on EVERY page visit (no localStorage suppression — storage logic removed). Opens 2.5s after load. Single-column form (name, phone, interest, message) with full-width submit button, divider above form. z-index 90; mobile = bottom sheet. No backend wired (confirms locally). Wired in main.js after loadProjects.",
+      "category": "project_state",
+      "confidence": 0.9,
+      "importance": 0.7,
+      "source_session": "",
+      "created_at": "2026-08-31T13:47:51.984399+00:00",
+      "last_accessed": "2026-08-31T13:47:51.984399+00:00",
+      "access_count": 0
+    },
+    {
+      "id": "mem_df0cafd9",
+      "content": "VNR Infra welcome/enquiry modal (js/enquiry-modal.js): now 500px wide desktop (was 440). Below the \"Request Callback\" submit button added a 4-across action row (.enquiry-modal-actions): Call (tel:+917207477207), WhatsApp (wa.me/917207477207), Office Visit (tel: same number), Email (mailto: from CONFIG.companyEmail). Hover = blueprint bg + white. Mobile: 2-col grid, bottom sheet. CONFIG.companyEmail added to js/config.js — current value venkimba2012@gmail.com (verify with user; I had set a placeholder and the file shows the gmail — flag to confirm).",
+      "category": "project_state",
+      "confidence": 0.85,
+      "importance": 0.7,
+      "source_session": "",
+      "created_at": "2026-08-31T13:51:57.582744+00:00",
+      "last_accessed": "2026-08-31T13:51:57.582744+00:00",
+      "access_count": 0
+    },
+    {
+      "id": "mem_b5013f28",
+      "content": "VNR Infra site added js/welcome-toast.js (initWelcomeToast): a small fixed bottom-right card (.welcome-toast, z-index 80) with heading \"Welcome to VNR Infra Developers\" and two buttons \"Office Visit\" + \"Call\" (both tel: CONFIG.companyPhoneTel). Shows ~2.5s after load, dismissible via close button. Wired in main.js after initEnquiryModal(). Note: main.js imports from welcome-toast.js which is a NEW file — must be committed/deployed with the rest of main-branch work.",
+      "category": "project_state",
+      "confidence": 0.85,
+      "importance": 0.7,
+      "source_session": "",
+      "created_at": "2026-08-31T13:58:45.317160+00:00",
+      "last_accessed": "2026-08-31T13:58:45.318281+00:00",
+      "access_count": 0
+    },
+    {
+      "id": "mem_62fd7137",
+      "content": "On the user's Windows machine, the command `python` resolves to a 0-byte file `C:\\Users\\Narendra\\python` (shadows real Python, silently exits 0). The real interpreter is `C:\\Users\\Narendra\\AppData\\Local\\Programs\\Python\\Python312\\python.exe` — use that full path for any Python execution. `py` launcher is not installed.",
+      "category": "fact",
+      "confidence": 1.0,
+      "importance": 0.9,
+      "source_session": "marketmind-nse-parser-fix",
+      "created_at": "2026-09-15T05:14:32.132889+00:00",
+      "last_accessed": "2026-09-15T05:14:32.132889+00:00",
+      "access_count": 0
+    },
+    {
+      "id": "mem_d8c0be95",
+      "content": "nse_parser fix pass (2026-09-15): applied 8 code fixes across nse_processor.py and nse_feed.py (index-misalignment fix via ext_by_id, dead-letter set nse:failed on extraction failure, category-aware truncation + truncated flag, dedup only on successful PDF download, symbol validation against repo ticker.csv [2160 syms], transcript/concall category, explicit RSS channel check, partial-emptiness dedup restore with 50k cap). Verified with behavioral tests (4 scenarios pass). Phase 3: Mongo spot-check showed NO confirmed misalignment in nse_raw_docs (426 docs; 0 TCS docs), but 381/426 docs have empty full_text (247 pdf_type 'empty') — a major data-quality gap. Deferred: housekeeping items (app.py, camelot dep, /data/logs, utcnow).",
+      "category": "project_state",
+      "confidence": 0.9,
+      "importance": 0.9,
+      "source_session": "marketmind-nse-parser-fix",
+      "created_at": "2026-09-15T05:14:35.278188+00:00",
+      "last_accessed": "2026-09-15T05:14:35.278188+00:00",
+      "access_count": 0
+    },
+    {
+      "id": "mem_bc37550f",
+      "content": "nse_parser empty-PDF fix (2026-09-15, after deploy): added pdf_type 'empty' to the dead-letter/failure branch in process_batch (no empty doc written, payload preserved), and hardened download_pdf cache check in nse_feed to require >1024 bytes AND %PDF magic before trusting a cached file (else re-download). Both compile + pass behavioral tests (empty/error dead-letter, mixed-batch alignment, cached/small-corrupt/wrong-magic download). User decision: symbol cross-check stays strict (nonstandard filename tokens store symbol:'' with warning); master-list refresh (ticker.csv 2160 / Mongo 2137 both stale) is parked. Existing 381 empty-text docs in prod nse_raw_docs left untouched (forward-only).",
+      "category": "project_state",
+      "confidence": 0.95,
+      "importance": 0.85,
+      "source_session": "marketmind-nse-parser-fix",
+      "created_at": "2026-09-15T05:33:52.896735+00:00",
+      "last_accessed": "2026-09-15T05:33:52.896735+00:00",
+      "access_count": 0
+    },
+    {
+      "id": "mem_d9e82313",
+      "content": "nse_parser PDF extraction swapped to Docling. docling==2.127.0 pinned (deployment on HF Spaces 16GB/2vCPU). OcrEngine = TesseractCliOcrOptions (CLI to system tesseract-ocr binary already in Dockerfile) — NOT tesserocr (needs compilation). Env gates: NSE_EXTRACTOR=docling|legacy (default docling), DOCLING_MAX_CONCURRENCY=2 (asyncio.Semaphore), DOCLING_TABLE_MODE=accurate|fast, DOCLING_OCR_ENGINE=tesseract|rapid. Docling output mapped to legacy shape: full_text uses --- Page N --- markers (downstream rag_event_converter converters.py splits on it), tables inline via export_to_markdown, table rows from item.data.grid cells. cold conversion ~14-85s/doc (OCR dominates); ~1GB RSS. Startup warm-up converts tiny in-memory PDF to force model load (DOCLING_ARTIFACTS_PATH=/data/models in Dockerfile, HF /data persistent). On docling env failure (missing tesseract/onnxruntime) processor permanently disables docling + falls back to legacy with CRITICAL log. Legacy pdfplumber/pytesseract kept for rollback; camelot-py[cv] removed and gcc/g++ dropped from Dockerfile. Note: iterate_items() yields (item, level) tuples in docling 2.x; PictureItem also has export_to_markdown (emits image placeholder) so tables are classified by \"Table\" in type name.",
+      "category": "decision",
+      "confidence": 0.95,
+      "importance": 0.85,
+      "source_session": "marketmind-docling",
+      "created_at": "2026-09-15T06:55:39.975465+00:00",
+      "last_accessed": "2026-09-15T06:55:39.975465+00:00",
+      "access_count": 0
+    },
+    {
+      "id": "mem_061076cc",
+      "content": "Shared Docling PDF extraction API deployed and verified live at townlink-api/Dockling_server (HF Docker Space, port 7860). FastAPI endpoints /extract (multipart file → byte-identical nse_parser docling JSON contract) and /health. OCR auto-detects tesseract (in container) / rapid (fallback). This replaces the Gradio-only plan — the old RAG server was deleted and the Space repurposed.",
+      "category": "project_state",
+      "confidence": 0.95,
+      "importance": 0.8,
+      "source_session": "",
+      "created_at": "2026-09-15T17:39:06.515884+00:00",
+      "last_accessed": "2026-09-15T17:39:06.515884+00:00",
+      "access_count": 0
+    },
+    {
+      "id": "mem_f9b2cc06",
+      "content": "Future enhancement for townlink-api/Dockling_server: /extract endpoint accepts optional metadata (e.g. text ticker/name hint). When extracting a corporate announcement, the service matches the ticker/company name from content and returns it as a metadata JSON field in addition to the standard docling JSON contract. Goal: a single centralized service that returns both content and enriched metadata (ticker, company, sector), so NSE, RBI, and future services don't each need their own metadata-matching logic. Deferred — to be built after the core pipeline is stable.",
+      "category": "decision",
+      "confidence": 0.9,
+      "importance": 0.7,
+      "source_session": "",
+      "created_at": "2026-09-15T17:41:41.852402+00:00",
+      "last_accessed": "2026-09-15T17:41:41.852402+00:00",
+      "access_count": 0
+    },
+    {
+      "id": "mem_8dace331",
+      "content": "RBI parser integration complete: rbi_collector_r2.py (GH Actions, cron 6h, timeout 40min) now enriches content with FULL document text for new docs — HTML → local BeautifulSoup strip, PDF → shared Dockling service POST /extract (default https://townlink-api-dockling-server.hf.space/extract). Schema metadata adds full_doc_url / extraction_method (docling|html|rss) / extracted. Falls back to RSS excerpt on any failure. Pushed by user.",
+      "category": "project_state",
+      "confidence": 0.9,
+      "importance": 0.75,
+      "source_session": "",
+      "created_at": "2026-09-15T18:20:42.777696+00:00",
+      "last_accessed": "2026-09-15T18:20:42.778695+00:00",
+      "access_count": 0
+    },
+    {
+      "id": "mem_a44455ce",
+      "content": "MCP integration test record: Jarvis MCP 731",
+      "category": "project_state",
+      "confidence": 1.0,
+      "importance": 1.0,
+      "source_session": "",
+      "created_at": "2026-12-03T18:22:23.081619+00:00",
+      "last_accessed": "2026-12-03T18:22:23.081619+00:00",
+      "access_count": 0
+    }
+  ]
+}

@@ -7,6 +7,16 @@
       "args": ["D:\\zyrax\\tests\\integration\\mcp_echo_server.py"],
       "exposure": "direct",
       "description": "Minimal echo MCP server for Pi integration verification"
+    },
+    "memory": {
+      "type": "stdio",
+      "command": "D:\\zyrax\\zyrax_env\\Scripts\\python.exe",
+      "args": ["D:\\zyrax\\src\\zyrax\\mcp\\memory\\server.py"],
+      "env": {
+        "ZYRAX_MEMORY_FILE": "D:\\zyrax\\data\\memory.json"
+      },
+      "exposure": "direct",
+      "description": "ZYRAX long-term memory MCP server (save, search, list recent)"
     }
   }
 }
