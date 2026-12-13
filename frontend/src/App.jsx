@@ -53,6 +53,7 @@ import { PreviewPanel } from './components/preview/PreviewPanel.jsx';
 import { ContextMemoryView } from './components/views/ContextMemoryView.jsx';
 import { SystemTelemetryView } from './components/views/SystemTelemetryView.jsx';
 import { SettingsModal } from './components/modals/SettingsModal.jsx';
+import { usePiAgentRuntime } from './hooks/usePiAgentRuntime.js';
 
 export default function App() {
   const [themeMode, setThemeMode] = useState('dark');
@@ -85,6 +86,15 @@ export default function App() {
 
   const [sessions, setSessions] = useState(INITIAL_SESSIONS);
   const [activeSessionId, setActiveSessionId] = useState('sess-1');
+  const [backendStatus, setBackendStatus] = useState('connecting');
+  const {
+    checkHealth,
+    listSessions,
+    createSession,
+    deleteSession,
+    sendPrompt,
+    abortRun
+  } = usePiAgentRuntime();
   const [sessionSearch, setSessionSearch] = useState('');
   const [editingSessionId, setEditingSessionId] = useState(null);
   const [editingTitle, setEditingTitle] = useState('');
@@ -249,8 +259,74 @@ export default function App() {
     return 'Good evening';
   };
 
-  const handleNewSession = (prefillAttachments = []) => {
+  useEffect(() => {
+    let cancelled = false;
+    const syncBackend = async () => {
+      try {
+        await checkHealth();
+        if (cancelled) return;
+        setBackendStatus('connected');
+        const data = await listSessions();
+        if (cancelled) return;
+        const serverIds = Object.keys(data?.sessions || {});
+        if (serverIds.length > 0) {
+          setSessions((prev) => {
+            const byId = new Map(prev.map((s) => [s.id, s]));
+            return serverIds.map((id) =>
+              byId.get(id) || {
+                id,
+                title: id,
+                updatedAt: 'Live',
+                previewMode: 'browser',
+                url: 'http://localhost:3000/dashboard',
+                messages: []
+              }
+            );
+          });
+          setActiveSessionId((prev) => (serverIds.includes(prev) ? prev : serverIds[0]));
+        } else {
+          const created = await createSession('sess-1');
+          if (cancelled) return;
+          const sid = created.session_id || 'sess-1';
+          setSessions([
+            {
+              id: sid,
+              title: 'New Agent Session',
+              updatedAt: 'Just now',
+              previewMode: 'browser',
+              url: 'http://localhost:3000/dashboard',
+              messages: []
+            }
+          ]);
+          setActiveSessionId(sid);
+        }
+      } catch {
+        if (!cancelled) setBackendStatus('disconnected');
+      }
+    };
+    syncBackend();
+    const timer = setInterval(async () => {
+      try {
+        await checkHealth();
+        if (!cancelled) setBackendStatus('connected');
+      } catch {
+        if (!cancelled) setBackendStatus('disconnected');
+      }
+    }, 15000);
+    return () => {
+      cancelled = true;
+      clearInterval(timer);
+    };
+  }, [checkHealth, listSessions, createSession]);
+
+  const handleNewSession = async (prefillAttachments = []) => {
     const newId = `sess-${Date.now()}`;
+    try {
+      await createSession(newId);
+      setBackendStatus('connected');
+    } catch {
+      setBackendStatus('disconnected');
+    }
     setSessions((prev) => [
       { id: newId, title: 'New Agent Session', updatedAt: 'Just now', previewMode: 'browser', url: 'http://localhost:3000/dashboard', prefillAttachments, messages: [] },
       ...prev
@@ -261,12 +337,19 @@ export default function App() {
     if (typeof window !== 'undefined' && window.innerWidth < 1024) setLeftSidebarOpen(false);
   };
 
-  const handleDeleteSession = (e, id) => {
+  const handleDeleteSession = async (e, id) => {
     e.stopPropagation();
+    try {
+      await deleteSession(id);
+    } catch {
+      // Ignore network errors on delete
+    }
     setSessions((prev) => {
       const remaining = prev.filter((s) => s.id !== id);
       if (remaining.length === 0) {
-        const fallback = { id: `sess-${Date.now()}`, title: 'New Agent Session', updatedAt: 'Just now', previewMode: 'browser', url: 'http://localhost:3000/dashboard', messages: [] };
+        const fallbackId = `sess-${Date.now()}`;
+        createSession(fallbackId).catch(() => {});
+        const fallback = { id: fallbackId, title: 'New Agent Session', updatedAt: 'Just now', previewMode: 'browser', url: 'http://localhost:3000/dashboard', messages: [] };
         setActiveSessionId(fallback.id);
         return [fallback];
       }
@@ -301,10 +384,13 @@ export default function App() {
 
   const runAgentTurn = ({ text, attachments = [], viaVoice = false }) => {
     const targetSessionId = activeSession.id;
+    if (activeSession.messages?.some((m) => m.isStreaming)) {
+      return;
+    }
     const nowTime = new Date().toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' });
     const userMsgId = `u-${Date.now()}`;
     const assistantMsgId = `a-${Date.now() + 1}`;
-    const needsApproval = approvalMode === 'ask';
+    const promptText = text || `Inspect attached context (${attachments.map((a) => a.label).join(', ')})`;
 
     const userMsg = {
       id: userMsgId,
@@ -312,36 +398,19 @@ export default function App() {
       viaVoice,
       timestamp: nowTime,
       contextPills: attachments.map((a) => a.label),
-      content: text || `Inspect attached context (${attachments.map((a) => a.label).join(', ')})`
+      content: promptText
     };
-
-    const fullReply = `I checked the local workspace with **${selectedModel.name}** (${selectedEffort} effort) and verified the active route.\n\n### Pi Runtime Output\n- **Context**: ${
-      attachments.length > 0 ? attachments.map((a) => `\`${a.label}\``).join(', ') : '\`src/app/layout.tsx\`'
-    } passed static & runtime checks.\n- **Preview**: Live metrics are synced to the **Browser Preview** panel.`;
 
     const assistantMsg = {
       id: assistantMsgId,
       role: 'assistant',
       timestamp: nowTime,
       isStreaming: true,
-      thoughtDuration: '3 s',
-      thoughts: [`Parsing request via Pi Coding Agent Runtime (${selectedModel.name}).`, 'Checking local workspace files and active route telemetry.'],
-      pendingApproval: needsApproval ? { tool: 'terminal.exec', command: 'npm test -- src/lib/auth.test.ts', fullReply } : null,
-      toolCalls: needsApproval
-        ? []
-        : [
-            {
-              id: `tc-${Date.now()}`,
-              type: 'browser',
-              name: 'browser.navigate',
-              title: browserUrl,
-              status: 'completed',
-              duration: '0.32s',
-              summary: '200 OK • Route rendered with zero hydration errors'
-            }
-          ],
-      content: '',
-      costBreakdown: { inputTokens: '1,960', outputTokens: '418', totalCost: '$0.0124' }
+      thoughtDuration: '',
+      thoughts: [],
+      pendingApproval: null,
+      toolCalls: [],
+      content: ''
     };
 
     setSessions((prev) =>
@@ -349,7 +418,7 @@ export default function App() {
         s.id === targetSessionId
           ? {
               ...s,
-              title: s.title === 'New Agent Session' ? (text || 'Context Inspection').slice(0, 42) : s.title,
+              title: s.messages.length === 0 ? promptText.slice(0, 32) : s.title,
               updatedAt: 'Just now',
               messages: [...s.messages, userMsg, assistantMsg]
             }
@@ -357,22 +426,113 @@ export default function App() {
       )
     );
 
-    if (needsApproval) {
-      setVoiceStage('idle');
-      return;
-    }
-
-    setVoiceStage('thinking');
-    setTimeout(() => {
-      streamAssistantReply(targetSessionId, assistantMsgId, fullReply, () => {
-        if (autoSpeak) {
-          setVoiceStage('speaking');
-          setTimeout(() => setVoiceStage('idle'), 2600);
-        } else {
-          setVoiceStage('idle');
-        }
-      });
-    }, 550);
+    return sendPrompt({
+      sessionId: targetSessionId,
+      prompt: promptText,
+      attachments,
+      model: selectedModel,
+      effort: selectedEffort,
+      approvalMode,
+      onThinkingDelta: (delta) => {
+        setSessions((prev) =>
+          prev.map((s) =>
+            s.id === targetSessionId
+              ? {
+                  ...s,
+                  messages: s.messages.map((m) => {
+                    if (m.id !== assistantMsgId) return m;
+                    const existing = m.thoughts || [];
+                    const last = existing[existing.length - 1] || '';
+                    const updated = existing.length === 0 ? [delta] : [...existing.slice(0, -1), last + delta];
+                    return { ...m, thoughts: updated };
+                  })
+                }
+              : s
+          )
+        );
+      },
+      onToolCall: (tool) => {
+        if (!tool) return;
+        setSessions((prev) =>
+          prev.map((s) =>
+            s.id === targetSessionId
+              ? {
+                  ...s,
+                  messages: s.messages.map((m) => {
+                    if (m.id !== assistantMsgId) return m;
+                    const list = m.toolCalls || [];
+                    const idx = list.findIndex((t) => t.id === tool.id);
+                    const normalized = {
+                      id: tool.id || `tc-${Date.now()}`,
+                      type: 'tool',
+                      name: tool.name || 'tool',
+                      title: tool.name || 'tool',
+                      status: tool.status || 'running',
+                      summary: typeof tool.result === 'string' ? tool.result : tool.args ? JSON.stringify(tool.args) : ''
+                    };
+                    const nextList = idx >= 0 ? list.map((t, i) => (i === idx ? { ...t, ...normalized } : t)) : [...list, normalized];
+                    return { ...m, toolCalls: nextList };
+                  })
+                }
+              : s
+          )
+        );
+      },
+      onTextDelta: (delta) => {
+        setSessions((prev) =>
+          prev.map((s) =>
+            s.id === targetSessionId
+              ? {
+                  ...s,
+                  messages: s.messages.map((m) =>
+                    m.id === assistantMsgId ? { ...m, content: (m.content || '') + delta } : m
+                  )
+                }
+              : s
+          )
+        );
+      },
+      onComplete: ({ aborted } = {}) => {
+        setSessions((prev) =>
+          prev.map((s) =>
+            s.id === targetSessionId
+              ? {
+                  ...s,
+                  messages: s.messages.map((m) =>
+                    m.id === assistantMsgId
+                      ? {
+                          ...m,
+                          isStreaming: false,
+                          content: aborted && !m.content ? '[Aborted]' : aborted ? `${m.content}\n\n[Aborted]` : m.content
+                        }
+                      : m
+                  )
+                }
+              : s
+          )
+        );
+      },
+      onError: (err) => {
+        setSessions((prev) =>
+          prev.map((s) =>
+            s.id === targetSessionId
+              ? {
+                  ...s,
+                  messages: s.messages.map((m) =>
+                    m.id === assistantMsgId
+                      ? {
+                          ...m,
+                          isStreaming: false,
+                          content: `${m.content ? m.content + '\n\n' : ''}**Error:** ${err?.message || 'Request failed'}`
+                        }
+                      : m
+                  )
+                }
+              : s
+          )
+        );
+      }
+    });
   };
 
   const handleApprovePendingTool = (messageId) => {
@@ -426,10 +586,7 @@ export default function App() {
   };
 
   const handleComposerStop = () => {
-    if (streamIntervalRef.current) {
-      clearInterval(streamIntervalRef.current);
-      streamIntervalRef.current = null;
-    }
+    abortRun(activeSession.id);
     setVoiceStage('idle');
     setSessions((prev) =>
       prev.map((s) =>

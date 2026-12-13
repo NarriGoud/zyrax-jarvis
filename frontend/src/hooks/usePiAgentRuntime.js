@@ -2,11 +2,51 @@ import { useRef, useCallback } from 'react';
 
 /**
  * Pi Coding Agent Runtime Streaming Client
- * Streams SSE / JSONL events (thinking_delta, tool_call, approval_required, text_delta, done)
- * from your local Pi Coding Agent server into the conversation state.
+ * Connects the React UI to the ZYRAX FastAPI gateway (http://127.0.0.1:8787).
  */
 export function usePiAgentRuntime({ baseUrl = 'http://127.0.0.1:8787' } = {}) {
   const abortRef = useRef(null);
+
+  const checkHealth = useCallback(async () => {
+    const res = await fetch(`${baseUrl}/health`);
+    if (!res.ok) throw new Error(`Health HTTP ${res.status}`);
+    return res.json();
+  }, [baseUrl]);
+
+  const listSessions = useCallback(async () => {
+    const res = await fetch(`${baseUrl}/sessions`);
+    if (!res.ok) throw new Error(`List sessions HTTP ${res.status}`);
+    return res.json();
+  }, [baseUrl]);
+
+  const createSession = useCallback(
+    async (sessionId) => {
+      const res = await fetch(`${baseUrl}/sessions`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify(sessionId ? { session_id: sessionId } : {})
+      });
+      if (!res.ok) {
+        const err = await res.text().catch(() => '');
+        throw new Error(`Create session HTTP ${res.status}${err ? `: ${err}` : ''}`);
+      }
+      return res.json();
+    },
+    [baseUrl]
+  );
+
+  const deleteSession = useCallback(
+    async (sessionId) => {
+      const res = await fetch(`${baseUrl}/sessions/${encodeURIComponent(sessionId)}`, {
+        method: 'DELETE'
+      });
+      if (!res.ok && res.status !== 404) {
+        throw new Error(`Delete session HTTP ${res.status}`);
+      }
+      return res.status === 404 ? { status: 'not_found', session_id: sessionId } : res.json();
+    },
+    [baseUrl]
+  );
 
   const sendPrompt = useCallback(
     async ({
@@ -36,19 +76,21 @@ export function usePiAgentRuntime({ baseUrl = 'http://127.0.0.1:8787' } = {}) {
             sessionId,
             prompt,
             attachments: attachments.map((a) => a.label),
-            model: model.id,
+            model: model?.id,
             effort,
             approvalMode
           })
         });
 
         if (!res.ok || !res.body) {
-          throw new Error(`Pi Agent HTTP ${res.status}`);
+          const errText = await res.text().catch(() => '');
+          throw new Error(`Pi Agent HTTP ${res.status}${errText ? `: ${errText}` : ''}`);
         }
 
         const reader = res.body.getReader();
         const decoder = new TextDecoder();
         let buffer = '';
+        let completed = false;
 
         while (true) {
           const { done, value } = await reader.read();
@@ -67,33 +109,57 @@ export function usePiAgentRuntime({ baseUrl = 'http://127.0.0.1:8787' } = {}) {
             else if (evt.type === 'tool_call') onToolCall?.(evt.tool);
             else if (evt.type === 'approval_required') onApprovalRequired?.(evt.approval);
             else if (evt.type === 'text_delta') onTextDelta?.(evt.text);
-            else if (evt.type === 'done') onComplete?.(evt.usage);
+            else if (evt.type === 'error') onError?.(new Error(evt.error || 'Pi runtime error'));
+            else if (evt.type === 'done') {
+              completed = true;
+              onComplete?.({ aborted: Boolean(evt.aborted), usage: evt.usage });
+            }
           }
         }
+
+        if (!completed) {
+          onComplete?.({ aborted: false, usage: null });
+        }
       } catch (err) {
-        if (err.name !== 'AbortError') {
+        if (err.name === 'AbortError') {
+          onComplete?.({ aborted: true, usage: null });
+        } else {
           onError?.(err);
+        }
+      } finally {
+        if (abortRef.current === controller) {
+          abortRef.current = null;
         }
       }
     },
     [baseUrl]
   );
 
-  const resolveApproval = useCallback(
-    async ({ sessionId, approvalId, approved }) => {
-      await fetch(`${baseUrl}/api/agent/approve`, {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ sessionId, approvalId, approved })
-      });
+  const abortRun = useCallback(
+    async (sessionId) => {
+      if (sessionId) {
+        try {
+          await fetch(`${baseUrl}/api/agent/abort`, {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({ sessionId })
+          });
+        } catch {
+          // Best effort; local AbortController still cancels the reader
+        }
+      }
+      abortRef.current?.abort();
+      abortRef.current = null;
     },
     [baseUrl]
   );
 
-  const abort = useCallback(() => {
-    abortRef.current?.abort();
-    abortRef.current = null;
-  }, []);
-
-  return { sendPrompt, resolveApproval, abort };
+  return {
+    checkHealth,
+    listSessions,
+    createSession,
+    deleteSession,
+    sendPrompt,
+    abortRun
+  };
 }
