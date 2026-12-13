@@ -120,10 +120,14 @@ async def run_agent(
     """Forward a prompt to Pi and stream runtime events via SSE."""
     session = coordinator.get_session(body.sessionId)
     if session is None:
-        raise HTTPException(
-            status_code=status.HTTP_404_NOT_FOUND,
-            detail=f"Session '{body.sessionId}' not found",
-        )
+        try:
+            session = coordinator.resume_session(body.sessionId)
+        except KeyError:
+            raise HTTPException(
+                status_code=status.HTTP_404_NOT_FOUND,
+                detail=f"Session '{body.sessionId}' not found",
+            )
+    coordinator.store.upsert(body.sessionId)
     if session.is_executing():
         raise HTTPException(
             status_code=status.HTTP_409_CONFLICT,
@@ -202,10 +206,14 @@ async def abort_agent(
     """Cancel the active execution on a Pi session."""
     session = coordinator.get_session(body.sessionId)
     if session is None:
-        raise HTTPException(
-            status_code=status.HTTP_404_NOT_FOUND,
-            detail=f"Session '{body.sessionId}' not found",
-        )
+        try:
+            session = coordinator.resume_session(body.sessionId)
+        except KeyError:
+            raise HTTPException(
+                status_code=status.HTTP_404_NOT_FOUND,
+                detail=f"Session '{body.sessionId}' not found",
+            )
+    coordinator.store.upsert(body.sessionId)
     if not session.is_executing():
         return {"status": "idle", "sessionId": body.sessionId}
     try:

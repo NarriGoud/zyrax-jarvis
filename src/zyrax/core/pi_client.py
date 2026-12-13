@@ -54,12 +54,16 @@ class PiRpcClient:
         model: Optional[str] = None,
         component: str = "zyrax.core.pi_client",
         session_id: Optional[str] = None,
+        session_dir: Optional[str] = None,
+        persistent_session: bool = False,
     ) -> None:
         self.cli_path = cli_path
         self.cwd = cwd
         self.provider = provider
         self.model = model
         self.session_id = session_id or str(uuid.uuid4())
+        self.session_dir = session_dir
+        self.persistent_session = persistent_session
         self.component = component
         self.logger = get_logger(
             component=self.component,
@@ -94,9 +98,17 @@ class PiRpcClient:
         if self._closed:
             raise PiRpcError("PiRpcClient is closed; create a new client")
 
-        args = [
-            "node", self.cli_path, "--mode", "rpc", "--no-session", "--approve",
-        ]
+        if self.persistent_session:
+            args = [
+                "node", self.cli_path, "--mode", "rpc", "--session-id", self.session_id, "--approve",
+            ]
+            if self.session_dir:
+                os.makedirs(self.session_dir, exist_ok=True)
+                args.extend(["--session-dir", self.session_dir])
+        else:
+            args = [
+                "node", self.cli_path, "--mode", "rpc", "--no-session", "--approve",
+            ]
         if self.provider:
             args.extend(["--provider", self.provider])
         if self.model:
@@ -483,6 +495,9 @@ class PiRpcClient:
 
     def get_available_models(self, timeout: float = 15.0) -> Dict[str, Any]:
         return self.send_command("get_available_models", timeout=timeout)
+
+    def get_messages(self, timeout: float = 15.0) -> Dict[str, Any]:
+        return self.send_command("get_messages", timeout=timeout)
 
     @property
     def is_running(self) -> bool:

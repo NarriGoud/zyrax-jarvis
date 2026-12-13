@@ -18,7 +18,7 @@ from loguru import logger
 from zyrax.core.coordinator import Coordinator
 from zyrax.config.settings import AppSettingsStore
 from zyrax.observability import get_observability_worker
-from zyrax.api.routers import agent, health, pi_settings, sessions, settings, system
+from zyrax.api.routers import agent, health, memory, pi_settings, sessions, settings, system
 
 
 class _UvicornAccessErrorFilter(logging.Filter):
@@ -101,6 +101,7 @@ def create_app() -> FastAPI:
     application.include_router(system.router)
     application.include_router(settings.router)
     application.include_router(pi_settings.router)
+    application.include_router(memory.router)
 
     return application
 

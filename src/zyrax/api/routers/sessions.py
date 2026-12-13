@@ -18,12 +18,16 @@ class CreateSessionRequest(BaseModel):
     session_id: Optional[str] = None
     provider: Optional[str] = None
     model: Optional[str] = None
+    title: Optional[str] = None
 
 
 @router.get("")
 async def list_sessions(coordinator: Coordinator = Depends(get_coordinator)) -> dict:
-    """List active live Pi sessions."""
-    return {"sessions": coordinator.list_sessions()}
+    """List live and persisted Pi sessions."""
+    return {
+        "sessions": coordinator.list_sessions(),
+        "persisted": coordinator.list_persisted_sessions(),
+    }
 
 
 @router.post("", status_code=status.HTTP_201_CREATED)
@@ -31,7 +35,7 @@ async def create_session(
     body: CreateSessionRequest | None = None,
     coordinator: Coordinator = Depends(get_coordinator),
 ) -> dict:
-    """Create and start a new Pi RPC session."""
+    """Create and start a new persistent Pi RPC session."""
     req = body or CreateSessionRequest()
     try:
         session = coordinator.create_session(
@@ -39,6 +43,8 @@ async def create_session(
             provider=req.provider,
             model=req.model,
             start=True,
+            persistent=True,
+            title=req.title,
         )
     except ValueError as exc:
         raise HTTPException(status_code=status.HTTP_409_CONFLICT, detail=str(exc)) from exc
@@ -53,16 +59,44 @@ async def create_session(
     }
 
 
+@router.post("/{session_id}/resume")
+async def resume_session(
+    session_id: str,
+    coordinator: Coordinator = Depends(get_coordinator),
+) -> dict:
+    """Resume a persisted Pi session and return its native message history."""
+    try:
+        session = coordinator.resume_session(session_id)
+        raw_resp = session.get_messages()
+        messages = (raw_resp.get("data") or {}).get("messages") or raw_resp.get("messages") or []
+    except KeyError as exc:
+        raise HTTPException(
+            status_code=status.HTTP_404_NOT_FOUND,
+            detail=str(exc),
+        ) from exc
+    except PiRpcError as exc:
+        raise HTTPException(
+            status_code=status.HTTP_502_BAD_GATEWAY,
+            detail=str(exc),
+        ) from exc
+
+    return {
+        "session_id": session.session_id,
+        "state": session.state,
+        "messages": messages,
+    }
+
+
 @router.delete("/{session_id}")
 async def delete_session(
     session_id: str,
     coordinator: Coordinator = Depends(get_coordinator),
 ) -> dict:
-    """Close a session and terminate its Pi subprocess."""
-    removed = coordinator.close_session(session_id)
+    """Permanently delete a session and its Pi history."""
+    removed = coordinator.delete_session(session_id)
     if not removed:
         raise HTTPException(
             status_code=status.HTTP_404_NOT_FOUND,
             detail=f"Session '{session_id}' not found",
         )
-    return {"status": "closed", "session_id": session_id}
+    return {"status": "deleted", "session_id": session_id}

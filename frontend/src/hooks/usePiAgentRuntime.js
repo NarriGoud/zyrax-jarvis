@@ -56,6 +56,48 @@ export function usePiAgentRuntime({ baseUrl = 'http://127.0.0.1:8787' } = {}) {
     return res.json();
   }, [baseUrl]);
 
+  const getMemories = useCallback(async () => {
+    const res = await fetch(`${baseUrl}/api/memory`);
+    if (!res.ok) throw new Error(`Memory HTTP ${res.status}`);
+    return res.json();
+  }, [baseUrl]);
+
+  const searchMemories = useCallback(
+    async (q = '', category = '') => {
+      const params = new URLSearchParams();
+      if (q) params.set('q', q);
+      if (category && category !== 'All') params.set('category', category);
+      const res = await fetch(`${baseUrl}/api/memory/search?${params.toString()}`);
+      if (!res.ok) throw new Error(`Memory search HTTP ${res.status}`);
+      return res.json();
+    },
+    [baseUrl]
+  );
+
+  const saveMemory = useCallback(
+    async ({ content, category = 'fact' }) => {
+      const res = await fetch(`${baseUrl}/api/memory`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ content, category, confidence: 0.9, importance: 0.7 })
+      });
+      if (!res.ok) throw new Error(`Save memory HTTP ${res.status}`);
+      return res.json();
+    },
+    [baseUrl]
+  );
+
+  const deleteMemory = useCallback(
+    async (memoryId) => {
+      const res = await fetch(`${baseUrl}/api/memory/${encodeURIComponent(memoryId)}`, {
+        method: 'DELETE'
+      });
+      if (!res.ok) throw new Error(`Delete memory HTTP ${res.status}`);
+      return res.json();
+    },
+    [baseUrl]
+  );
+
   const getPiModels = useCallback(
     async (refresh = false) => {
       const res = await fetch(`${baseUrl}/settings/pi/models${refresh ? '?refresh=true' : ''}`);
@@ -115,6 +157,19 @@ export function usePiAgentRuntime({ baseUrl = 'http://127.0.0.1:8787' } = {}) {
         throw new Error(`Delete session HTTP ${res.status}`);
       }
       return res.status === 404 ? { status: 'not_found', session_id: sessionId } : res.json();
+    },
+    [baseUrl]
+  );
+
+  const resumeSession = useCallback(
+    async (sessionId) => {
+      const res = await fetch(`${baseUrl}/sessions/${encodeURIComponent(sessionId)}/resume`, {
+        method: 'POST'
+      });
+      if (!res.ok) {
+        throw new Error(`Resume session HTTP ${res.status}`);
+      }
+      return res.json();
     },
     [baseUrl]
   );
@@ -233,12 +288,17 @@ export function usePiAgentRuntime({ baseUrl = 'http://127.0.0.1:8787' } = {}) {
     getPiMcp,
     getPiSkills,
     getPiPlugins,
+    getMemories,
+    searchMemories,
+    saveMemory,
+    deleteMemory,
     getPiModels,
     getPiProviders,
     setPiDefaultModel,
     listSessions,
     createSession,
     deleteSession,
+    resumeSession,
     sendPrompt,
     abortRun
   };

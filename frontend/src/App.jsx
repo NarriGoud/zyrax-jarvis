@@ -135,9 +135,11 @@ export default function App() {
     patchAppSettings,
     getPiMcp,
     getPiModels,
+    getMemories,
     listSessions,
     createSession,
     deleteSession,
+    resumeSession,
     sendPrompt,
     abortRun
   } = usePiAgentRuntime();
@@ -360,6 +362,7 @@ export default function App() {
           id: m.id,
           name: m.name || m.id,
           provider: (m.provider || 'pi').toUpperCase(),
+          contextWindow: m.context_window || null,
           icon: Sparkles
         }));
         if (mapped.length > 0) {
@@ -373,6 +376,17 @@ export default function App() {
       cancelled = true;
     };
   }, [getAppSettings, getPiMcp, getPiModels]);
+
+  useEffect(() => {
+    if (activeNav !== 'context') return;
+    getMemories()
+      .then((res) => {
+        if (Array.isArray(res?.memories)) {
+          setMemories(res.memories);
+        }
+      })
+      .catch(() => {});
+  }, [activeNav, getMemories]);
 
   useEffect(() => {
     if (activeNav !== 'system') return;
@@ -431,22 +445,27 @@ export default function App() {
         setBackendStatus('connected');
         const data = await listSessions();
         if (cancelled) return;
-        const serverIds = Object.keys(data?.sessions || {});
+        const persisted = Array.isArray(data?.persisted) ? data.persisted : [];
+        const serverIds = persisted.length > 0 ? persisted.map((p) => p.session_id) : Object.keys(data?.sessions || {});
         if (serverIds.length > 0) {
           setSessions((prev) => {
             const byId = new Map(prev.map((s) => [s.id, s]));
-            return serverIds.map((id) =>
-              byId.get(id) || {
-                id,
-                title: id,
-                updatedAt: 'Live',
-                previewMode: 'browser',
-                url: 'http://localhost:3000/dashboard',
-                messages: []
-              }
-            );
+            return serverIds.map((id) => {
+              const pMeta = persisted.find((p) => p.session_id === id);
+              const existing = byId.get(id);
+              return (
+                existing || {
+                  id,
+                  title: pMeta?.title || id,
+                  updatedAt: pMeta?.active ? 'Live' : 'Saved',
+                  previewMode: 'browser',
+                  url: 'http://localhost:3000/dashboard',
+                  messages: []
+                }
+              );
+            });
           });
-          setActiveSessionId((prev) => (serverIds.includes(prev) ? prev : serverIds[0]));
+          setActiveSessionId((prev) => (prev && serverIds.includes(prev) ? prev : serverIds[0]));
         } else {
           const created = await createSession('sess-1');
           if (cancelled) return;
@@ -1153,7 +1172,7 @@ export default function App() {
             setMemories={setMemories}
             memoryEnabled={memoryEnabled}
             setMemoryEnabled={setMemoryEnabled}
-            indexedFiles={COMPOSER_MENTIONS}
+            indexedFiles={[]}
             selectedModel={selectedModel}
             onStartChatWithContext={(file) => handleNewSession([{ id: `ctx-${Date.now()}`, label: file.value, kind: 'file' }])}
             onBackToWorkspace={() => setActiveNav('workspace')}

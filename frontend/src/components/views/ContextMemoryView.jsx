@@ -1,6 +1,9 @@
-import React, { useState } from 'react';
-import { BookOpen, Edit3, Search, Trash2 } from 'lucide-react';
+import React, { useState, useEffect } from 'react';
+import { BookOpen, Search, Trash2 } from 'lucide-react';
 import { SettingsToggle } from '../shared/SettingsToggle.jsx';
+import { usePiAgentRuntime } from '../../hooks/usePiAgentRuntime.js';
+
+const MEMORY_CATEGORIES = ['preference', 'fact', 'decision', 'project_state', 'identity', 'other'];
 
 export function ContextMemoryView({
   darkMode,
@@ -8,31 +11,73 @@ export function ContextMemoryView({
   setMemories,
   memoryEnabled,
   setMemoryEnabled,
-  indexedFiles,
+  indexedFiles = [],
   selectedModel,
   onStartChatWithContext,
   onBackToWorkspace
 }) {
+  const { getMemories, searchMemories, saveMemory, deleteMemory } = usePiAgentRuntime();
   const [memSearch, setMemSearch] = useState('');
   const [selectedCat, setSelectedCat] = useState('All');
   const [newMemText, setNewMemText] = useState('');
-  const [newMemCat, setNewMemCat] = useState('Architecture');
-  const [editingId, setEditingId] = useState(null);
-  const [editDraft, setEditDraft] = useState('');
+  const [newMemCat, setNewMemCat] = useState('fact');
+  const [statusNote, setStatusNote] = useState('');
 
-  const categories = ['All', 'Architecture', 'Auth & Security', 'Preferences'];
+  const categories = Array.from(
+    new Set([
+      'All',
+      ...MEMORY_CATEGORIES,
+      ...memories.map((m) => m.category).filter(Boolean)
+    ])
+  );
 
-  const filteredMemories = memories.filter((m) => {
-    const matchesCat = selectedCat === 'All' || (m.category || 'Architecture') === selectedCat;
-    const matchesQuery = m.text.toLowerCase().includes(memSearch.toLowerCase());
-    return matchesCat && matchesQuery;
-  });
+  useEffect(() => {
+    let cancelled = false;
+    const runSearch = async () => {
+      try {
+        const res = memSearch.trim() || selectedCat !== 'All'
+          ? await searchMemories(memSearch.trim(), selectedCat)
+          : await getMemories();
+        if (!cancelled && Array.isArray(res?.memories)) {
+          setMemories(res.memories);
+        }
+      } catch {
+        // Keep current list on transient error
+      }
+    };
+    runSearch();
+    return () => {
+      cancelled = true;
+    };
+  }, [memSearch, selectedCat, searchMemories, getMemories, setMemories]);
 
-  const handleAddMemory = (e) => {
+  const filteredMemories = memories;
+
+  const handleAddMemory = async (e) => {
     e.preventDefault();
     if (!newMemText.trim()) return;
-    setMemories((prev) => [{ id: `mem-${Date.now()}`, text: newMemText.trim(), category: newMemCat, updatedAt: 'Just now' }, ...prev]);
-    setNewMemText('');
+    try {
+      setStatusNote('');
+      const res = await saveMemory({ content: newMemText.trim(), category: newMemCat });
+      setNewMemText('');
+      setStatusNote(res?.status === 'updated_duplicate' ? 'Updated existing similar memory.' : 'Memory saved.');
+      const refreshed = await getMemories();
+      if (Array.isArray(refreshed?.memories)) setMemories(refreshed.memories);
+    } catch (err) {
+      setStatusNote(err?.message || 'Failed to save memory');
+    }
+  };
+
+  const handleDeleteMemory = async (memoryId) => {
+    if (!window.confirm('Delete this memory permanently?')) return;
+    try {
+      setStatusNote('');
+      await deleteMemory(memoryId);
+      const refreshed = await getMemories();
+      if (Array.isArray(refreshed?.memories)) setMemories(refreshed.memories);
+    } catch (err) {
+      setStatusNote(err?.message || 'Failed to delete memory');
+    }
   };
 
   const cardSurface = darkMode ? 'bg-[#171719] border-[#26262a]' : 'bg-white border-zinc-200 shadow-xs';
@@ -51,15 +96,15 @@ export function ContextMemoryView({
               <div>
                 <h2 className="text-base sm:text-lg font-semibold tracking-tight">Context & Persistent Memory</h2>
                 <p className={`text-xs sm:text-[13px] mt-1 ${mutedText}`}>
-                  Manage long-term memory facts and indexed workspace files injected into {selectedModel.name}.
+                  Manage persistent long-term memories stored in ZYRAX.
                 </p>
               </div>
             </div>
 
             <div className="flex items-center gap-2.5 self-start sm:self-center">
-              <div className={`flex items-center gap-2 px-3 py-1.5 rounded-xl border text-xs ${innerSurface}`}>
-                <span>Auto-Memory</span>
-                <SettingsToggle checked={memoryEnabled} onChange={setMemoryEnabled} />
+              <div className={`flex items-center gap-2 px-3 py-1.5 rounded-xl border text-xs ${innerSurface}`} title="Automatic memory extraction is not implemented">
+                <span>Auto-Memory (Not implemented)</span>
+                <SettingsToggle checked={false} onChange={() => {}} />
               </div>
               <button
                 type="button"
@@ -71,28 +116,15 @@ export function ContextMemoryView({
             </div>
           </div>
 
-          <div className="grid grid-cols-2 sm:grid-cols-4 gap-3 mt-5 pt-5 border-t border-[#26262a]">
-            <div className={`p-3 rounded-xl border ${innerSurface}`}>
-              <div className={`text-[11px] ${mutedText}`}>Stored Memories</div>
-              <div className="text-lg font-semibold mt-0.5">{memories.length}</div>
-            </div>
-            <div className={`p-3 rounded-xl border ${innerSurface}`}>
-              <div className={`text-[11px] ${mutedText}`}>Indexed Files</div>
-              <div className="text-lg font-semibold mt-0.5">{indexedFiles.length}</div>
-            </div>
-            <div className={`p-3 rounded-xl border ${innerSurface}`}>
-              <div className={`text-[11px] ${mutedText}`}>Context Window</div>
-              <div className="text-lg font-semibold mt-0.5">{selectedModel.context}</div>
-            </div>
-            <div className={`p-3 rounded-xl border ${innerSurface}`}>
-              <div className={`text-[11px] ${mutedText}`}>Local Vector Index</div>
-              <div className="text-lg font-semibold text-emerald-400 mt-0.5">Synced</div>
+          <div className="mt-5 pt-5 border-t border-[#26262a]">
+            <div className={`inline-flex items-center gap-3 px-4 py-2.5 rounded-xl border ${innerSurface}`}>
+              <div className={`text-xs ${mutedText}`}>Stored Memories</div>
+              <div className="text-lg font-semibold">{memories.length}</div>
             </div>
           </div>
         </div>
 
-        <div className="grid grid-cols-1 lg:grid-cols-12 gap-5">
-          <div className={`lg:col-span-7 p-4 sm:p-5 rounded-2xl border space-y-4 ${cardSurface}`}>
+        <div className={`p-4 sm:p-5 rounded-2xl border space-y-4 ${cardSurface}`}>
             <div className="flex flex-wrap items-center justify-between gap-2">
               <h3 className="text-sm font-semibold">Persistent Memories</h3>
               <div className="flex items-center gap-1 overflow-x-auto no-scrollbar">
@@ -121,9 +153,9 @@ export function ContextMemoryView({
               />
               <div className="flex gap-2">
                 <select value={newMemCat} onChange={(e) => setNewMemCat(e.target.value)} className={`px-2.5 py-2 rounded-xl border text-xs outline-none ${innerSurface}`}>
-                  <option value="Architecture">Architecture</option>
-                  <option value="Auth & Security">Auth & Security</option>
-                  <option value="Preferences">Preferences</option>
+                  {MEMORY_CATEGORIES.map((cat) => (
+                    <option key={cat} value={cat}>{cat}</option>
+                  ))}
                 </select>
                 <button type="submit" className="px-3.5 py-2 rounded-xl bg-[#26262b] hover:bg-[#323238] text-white text-xs font-medium shrink-0">
                   Save
@@ -146,85 +178,30 @@ export function ContextMemoryView({
               {filteredMemories.map((m) => (
                 <div key={m.id} className={`p-3 rounded-xl border flex items-start justify-between gap-3 ${innerSurface}`}>
                   <div className="min-w-0 flex-1">
-                    {editingId === m.id ? (
-                      <input
-                        autoFocus
-                        value={editDraft}
-                        onChange={(e) => setEditDraft(e.target.value)}
-                        onBlur={() => {
-                          if (editDraft.trim()) {
-                            setMemories((prev) => prev.map((item) => (item.id === m.id ? { ...item, text: editDraft.trim() } : item)));
-                          }
-                          setEditingId(null);
-                        }}
-                        onKeyDown={(e) => {
-                          if (e.key === 'Enter') {
-                            if (editDraft.trim()) {
-                              setMemories((prev) => prev.map((item) => (item.id === m.id ? { ...item, text: editDraft.trim() } : item)));
-                            }
-                            setEditingId(null);
-                          }
-                        }}
-                        className="w-full px-2 py-1 rounded bg-[#18181c] border border-[#5b9cf6] text-xs outline-none"
-                      />
-                    ) : (
-                      <div className="text-xs sm:text-[13px] leading-relaxed">{m.text}</div>
-                    )}
+                    <div className="text-xs sm:text-[13px] leading-relaxed">{m.content || m.text}</div>
                     <div className={`flex items-center gap-2 text-[10px] mt-1.5 ${mutedText}`}>
-                      <span className="px-2 py-0.5 rounded bg-indigo-500/10 text-indigo-300">{m.category || 'Architecture'}</span>
+                      <span className="px-2 py-0.5 rounded bg-indigo-500/10 text-indigo-300">{m.category || 'fact'}</span>
                       <span>•</span>
-                      <span>{m.updatedAt || 'Saved'}</span>
+                      <span>{m.updated_at || m.created_at || m.updatedAt || 'Saved'}</span>
+                      {typeof m.confidence === 'number' && (
+                        <>
+                          <span>•</span>
+                          <span>conf {m.confidence}</span>
+                        </>
+                      )}
                     </div>
-                  </div>
-
-                  <div className="flex items-center gap-1 shrink-0">
-                    <button
-                      type="button"
-                      onClick={() => {
-                        setEditingId(m.id);
-                        setEditDraft(m.text);
-                      }}
-                      className={`p-1.5 rounded-lg hover:bg-zinc-700/40 ${mutedText}`}
-                    >
-                      <Edit3 className="w-3.5 h-3.5" />
-                    </button>
-                    <button
-                      type="button"
-                      onClick={() => setMemories((prev) => prev.filter((item) => item.id !== m.id))}
-                      className="p-1.5 rounded-lg hover:bg-rose-500/15 text-zinc-500 hover:text-rose-400"
-                    >
-                      <Trash2 className="w-3.5 h-3.5" />
-                    </button>
-                  </div>
-                </div>
-              ))}
-            </div>
-          </div>
-
-          <div className={`lg:col-span-5 p-4 sm:p-5 rounded-2xl border space-y-4 ${cardSurface}`}>
-            <div>
-              <h3 className="text-sm font-semibold">Workspace Context Index</h3>
-              <p className={`text-xs mt-0.5 ${mutedText}`}>Launch a session directly with any indexed file pre-attached.</p>
-            </div>
-
-            <div className="space-y-2">
-              {indexedFiles.map((file) => (
-                <div key={file.value} className={`p-3 rounded-xl border flex items-center justify-between gap-2.5 ${innerSurface}`}>
-                  <div className="min-w-0">
-                    <div className="text-xs font-mono font-semibold truncate">{file.value}</div>
-                    <div className={`text-[11px] truncate ${mutedText}`}>{file.description}</div>
                   </div>
                   <button
                     type="button"
-                    onClick={() => onStartChatWithContext(file)}
-                    className="px-2.5 py-1.5 rounded-lg bg-[#24242a] hover:bg-[#5b9cf6] hover:text-[#121214] text-xs font-medium shrink-0 transition-colors"
+                    onClick={() => handleDeleteMemory(m.id)}
+                    className="p-1.5 rounded-lg hover:bg-rose-500/15 text-zinc-500 hover:text-rose-400 shrink-0"
+                    title="Delete memory"
                   >
-                    Ask with file
+                    <Trash2 className="w-3.5 h-3.5" />
                   </button>
                 </div>
               ))}
             </div>
-          </div>
         </div>
       </div>
     </div>

@@ -48,3 +48,11 @@ Thumbs.db
 htmlcov/
 
 scaffold-jarvis.mjs
+
+data/memory.json
+
+# Runtime data: ignore everything
+/data/*
+
+# Keep application settings
+!/data/settings.json

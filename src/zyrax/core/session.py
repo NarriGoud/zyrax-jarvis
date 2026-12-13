@@ -52,6 +52,8 @@ class Session:
         provider: Optional[str] = None,
         model: Optional[str] = None,
         component: str = "zyrax.core.session",
+        session_dir: Optional[str] = None,
+        persistent_session: bool = False,
     ) -> None:
         self.session_id = session_id
         self.component = component
@@ -62,6 +64,8 @@ class Session:
             model=model,
             component=self.component,
             session_id=session_id,
+            session_dir=session_dir,
+            persistent_session=persistent_session,
         )
         self.state = self.IDLE
         self._state_lock = threading.Lock()
@@ -121,6 +125,9 @@ class Session:
     def is_executing(self) -> bool:
         with self._state_lock:
             return self.state in (self.EXECUTING, self.SETTLING)
+
+    def get_messages(self, timeout: float = 15.0) -> Dict[str, Any]:
+        return self.client.get_messages(timeout=timeout)
 
     def close(self, timeout: float = 10.0) -> None:
         with self._state_lock:

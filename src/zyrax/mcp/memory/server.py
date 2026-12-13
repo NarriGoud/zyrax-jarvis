@@ -138,6 +138,18 @@ def _save_memory(args: dict) -> dict:
         return _save_memory_locked(args)
 
 
+def _delete_memory(memory_id: str) -> bool:
+    with _memory_file_lock():
+        data = _load()
+        memories = data.get("memories") or []
+        remaining = [m for m in memories if m.get("id") != memory_id]
+        if len(remaining) == len(memories):
+            return False
+        data["memories"] = remaining
+        _save(data)
+        return True
+
+
 def _save_memory_locked(args: dict) -> dict:
     content = args["content"].strip()
     category = args.get("category", "other")
