@@ -1,0 +1,696 @@
+import React, { useState, useEffect, useRef, createContext, useContext } from 'react';
+import {
+  ArrowUp,
+  AtSign,
+  Check,
+  ChevronDown,
+  Command,
+  FileCode,
+  FileText,
+  Link2,
+  Mic,
+  Plus,
+  Shield,
+  Square,
+  X
+} from 'lucide-react';
+import { APPROVAL_OPTIONS, EFFORT_OPTIONS, MODEL_OPTIONS } from '../../constants/index.js';
+import { SettingsToggle } from '../shared/SettingsToggle.jsx';
+
+const ComposerContext = createContext(null);
+
+export function Composer({
+  children,
+  mentions = [],
+  commands = [],
+  initialAttachments = [],
+  model,
+  setModel,
+  effort,
+  setEffort,
+  webSearch,
+  setWebSearch,
+  memoryEnabled,
+  setMemoryEnabled,
+  approvalMode,
+  setApprovalMode,
+  onSubmit,
+  onStop,
+  darkMode = true,
+  sendWithEnter = true,
+  availableModels = MODEL_OPTIONS,
+  'aria-label': ariaLabel = 'Message'
+}) {
+  const [prompt, setPrompt] = useState('');
+  const [attachments, setAttachments] = useState(initialAttachments);
+  const [isSubmitting, setIsSubmitting] = useState(false);
+  const [triggerType, setTriggerType] = useState(null);
+  const [triggerQuery, setTriggerQuery] = useState('');
+  const [selectedTriggerIndex, setSelectedTriggerIndex] = useState(0);
+  const [isDraggingOver, setIsDraggingOver] = useState(false);
+  const textareaRef = useRef(null);
+
+  const filteredTriggers = React.useMemo(() => {
+    if (!triggerType) return [];
+    const list = triggerType === '@' ? mentions : commands;
+    const q = triggerQuery.toLowerCase();
+    return list.filter(
+      (item) =>
+        item.label.toLowerCase().includes(q) ||
+        item.value.toLowerCase().includes(q) ||
+        item.description.toLowerCase().includes(q)
+    );
+  }, [triggerType, triggerQuery, mentions, commands]);
+
+  const handlePromptChange = (val) => {
+    setPrompt(val);
+    const match = val.match(/(?:^|\s)([@/])([^\s@/]*)$/);
+    if (match) {
+      setTriggerType(match[1]);
+      setTriggerQuery(match[2]);
+      setSelectedTriggerIndex(0);
+    } else {
+      setTriggerType(null);
+      setTriggerQuery('');
+    }
+  };
+
+  const applyTriggerItem = (item) => {
+    if (!item) return;
+    if (triggerType === '@') {
+      const cleaned = prompt.replace(/(?:^|\s)@([^\s@/]*)$/, ' ').trimStart();
+      setPrompt(cleaned);
+      setAttachments((prev) =>
+        prev.some((a) => a.label === item.value)
+          ? prev
+          : [...prev, { id: `att-${Date.now()}`, label: item.value, kind: 'file' }]
+      );
+    } else if (triggerType === '/') {
+      const replaced = prompt.replace(/(?:^|\s)\/([^\s@/]*)$/, `/${item.value} `).trimStart();
+      setPrompt(replaced);
+    }
+    setTriggerType(null);
+    setTriggerQuery('');
+    textareaRef.current?.focus();
+  };
+
+  const addAttachment = (label, kind = 'file') => {
+    setAttachments((prev) =>
+      prev.some((a) => a.label === label)
+        ? prev
+        : [...prev, { id: `att-${Date.now()}-${Math.random()}`, label, kind }]
+    );
+  };
+
+  const removeAttachment = (id) => {
+    setAttachments((prev) => prev.filter((a) => a.id !== id));
+  };
+
+  const triggerSubmit = async () => {
+    if (isSubmitting) return;
+    const trimmed = prompt.trim();
+    if (!trimmed && attachments.length === 0) return;
+
+    const currentAttachments = [...attachments];
+    setPrompt('');
+    setAttachments([]);
+    setTriggerType(null);
+    setIsSubmitting(true);
+
+    try {
+      await onSubmit?.({ text: trimmed, attachments: currentAttachments });
+    } finally {
+      setIsSubmitting(false);
+    }
+  };
+
+  const handleStop = () => {
+    setIsSubmitting(false);
+    onStop?.();
+  };
+
+  const handleDrop = (e) => {
+    e.preventDefault();
+    setIsDraggingOver(false);
+    const files = Array.from(e.dataTransfer?.files || []);
+    files.forEach((f) => addAttachment(f.name, 'file'));
+  };
+
+  return (
+    <ComposerContext.Provider
+      value={{
+        prompt,
+        handlePromptChange,
+        attachments,
+        addAttachment,
+        removeAttachment,
+        isSubmitting,
+        triggerSubmit,
+        handleStop,
+        triggerType,
+        setTriggerType,
+        filteredTriggers,
+        selectedTriggerIndex,
+        setSelectedTriggerIndex,
+        applyTriggerItem,
+        textareaRef,
+        model,
+        setModel,
+        effort,
+        setEffort,
+        webSearch,
+        setWebSearch,
+        memoryEnabled,
+        setMemoryEnabled,
+        approvalMode,
+        setApprovalMode,
+        darkMode,
+        sendWithEnter,
+        availableModels
+      }}
+    >
+      <div
+        role="region"
+        aria-label={ariaLabel}
+        onDragOver={(e) => {
+          e.preventDefault();
+          setIsDraggingOver(true);
+        }}
+        onDragLeave={() => setIsDraggingOver(false)}
+        onDrop={handleDrop}
+        className={`relative rounded-2xl border transition-all ${
+          isDraggingOver
+            ? 'border-[#5b9cf6] ring-2 ring-[#5b9cf6]/30'
+            : darkMode
+            ? 'bg-[#1c1c1e] border-[#2c2c30] focus-within:border-[#3e3e45]'
+            : 'bg-white border-zinc-200 shadow-sm focus-within:border-zinc-400'
+        }`}
+      >
+        {children}
+      </div>
+    </ComposerContext.Provider>
+  );
+}
+
+export function ComposerAttachments() {
+  const { attachments, removeAttachment, darkMode } = useContext(ComposerContext);
+  if (!attachments || attachments.length === 0) return null;
+
+  return (
+    <div className="flex items-center gap-1.5 px-3 pt-2.5 overflow-x-auto no-scrollbar">
+      {attachments.map((att) => (
+        <span
+          key={att.id}
+          className={`inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full text-xs font-medium shrink-0 border ${
+            darkMode ? 'bg-[#26262a] border-[#34343a] text-zinc-200' : 'bg-zinc-100 border-zinc-200 text-zinc-800'
+          }`}
+        >
+          {att.kind === 'url' ? <Link2 className="w-3 h-3 text-[#5b9cf6]" /> : <FileCode className="w-3 h-3 text-emerald-400" />}
+          <span className="max-w-[160px] truncate">{att.label}</span>
+          <button type="button" onClick={() => removeAttachment(att.id)} aria-label={`Remove ${att.label}`} className="text-zinc-400 hover:text-white ml-0.5">
+            <X className="w-3 h-3" />
+          </button>
+        </span>
+      ))}
+    </div>
+  );
+}
+
+export function ComposerInput({ children, placeholder = 'Ask anything...', 'aria-label': ariaLabel = 'Prompt' }) {
+  const {
+    prompt,
+    handlePromptChange,
+    triggerSubmit,
+    triggerType,
+    setTriggerType,
+    filteredTriggers,
+    selectedTriggerIndex,
+    setSelectedTriggerIndex,
+    applyTriggerItem,
+    textareaRef,
+    darkMode,
+    sendWithEnter
+  } = useContext(ComposerContext);
+
+  const handleKeyDown = (e) => {
+    if (triggerType && filteredTriggers.length > 0) {
+      if (e.key === 'ArrowDown') {
+        e.preventDefault();
+        setSelectedTriggerIndex((prev) => (prev + 1) % filteredTriggers.length);
+        return;
+      }
+      if (e.key === 'ArrowUp') {
+        e.preventDefault();
+        setSelectedTriggerIndex((prev) => (prev - 1 + filteredTriggers.length) % filteredTriggers.length);
+        return;
+      }
+      if (e.key === 'Enter' || e.key === 'Tab') {
+        e.preventDefault();
+        applyTriggerItem(filteredTriggers[selectedTriggerIndex]);
+        return;
+      }
+      if (e.key === 'Escape') {
+        e.preventDefault();
+        setTriggerType(null);
+        return;
+      }
+    }
+
+    if (sendWithEnter) {
+      if (e.key === 'Enter' && !e.shiftKey) {
+        e.preventDefault();
+        triggerSubmit();
+      }
+    } else if (e.key === 'Enter' && (e.metaKey || e.ctrlKey)) {
+      e.preventDefault();
+      triggerSubmit();
+    }
+  };
+
+  return (
+    <div className="relative px-3.5 pt-2.5 pb-1.5">
+      {children}
+      <textarea
+        ref={textareaRef}
+        rows={1}
+        value={prompt}
+        aria-label={ariaLabel}
+        onChange={(e) => handlePromptChange(e.target.value)}
+        onKeyDown={handleKeyDown}
+        placeholder={placeholder}
+        className={`w-full resize-none bg-transparent text-[13px] sm:text-sm leading-relaxed outline-none max-h-36 ${
+          darkMode ? 'text-[#f4f4f5] placeholder-[#7c7c84]' : 'text-zinc-900 placeholder-zinc-400'
+        }`}
+      />
+    </div>
+  );
+}
+
+export function ComposerTriggerMenu() {
+  const { triggerType, filteredTriggers, selectedTriggerIndex, applyTriggerItem, darkMode } = useContext(ComposerContext);
+  if (!triggerType || filteredTriggers.length === 0) return null;
+
+  return (
+    <div
+      className={`absolute left-3 right-3 sm:right-auto sm:w-72 bottom-full mb-2 rounded-xl border shadow-2xl py-1.5 z-40 ${
+        darkMode ? 'bg-[#202023] border-[#323238] text-zinc-200' : 'bg-white border-zinc-200 text-zinc-800'
+      }`}
+    >
+      <div className="px-3 py-1 text-[10px] font-semibold uppercase tracking-wider text-zinc-500">
+        {triggerType === '@' ? 'Workspace Files' : 'Slash Commands'}
+      </div>
+      {filteredTriggers.map((item, idx) => {
+        const active = idx === selectedTriggerIndex;
+        return (
+          <button
+            key={item.value}
+            type="button"
+            onClick={() => applyTriggerItem(item)}
+            className={`w-full flex items-center justify-between px-3 py-1.5 text-left text-xs transition-colors ${
+              active ? (darkMode ? 'bg-[#2c2c32] text-white' : 'bg-zinc-100 text-zinc-950') : 'hover:bg-[#26262b]'
+            }`}
+          >
+            <div className="flex items-center gap-2 min-w-0">
+              {triggerType === '@' ? (
+                <AtSign className="w-3.5 h-3.5 text-[#5b9cf6] shrink-0" />
+              ) : (
+                <Command className="w-3.5 h-3.5 text-emerald-400 shrink-0" />
+              )}
+              <span className="font-mono font-medium truncate">{item.label}</span>
+            </div>
+            <span className="text-[11px] text-zinc-500 truncate ml-2">{item.description}</span>
+          </button>
+        );
+      })}
+    </div>
+  );
+}
+
+export function ComposerAttach() {
+  const { addAttachment, darkMode } = useContext(ComposerContext);
+  const [open, setOpen] = useState(false);
+  const containerRef = useRef(null);
+  const fileInputRef = useRef(null);
+
+  useEffect(() => {
+    if (!open) return;
+    const onOutside = (e) => {
+      if (containerRef.current && !containerRef.current.contains(e.target)) setOpen(false);
+    };
+    document.addEventListener('mousedown', onOutside);
+    return () => document.removeEventListener('mousedown', onOutside);
+  }, [open]);
+
+  return (
+    <div ref={containerRef} className="relative shrink-0">
+      <input
+        ref={fileInputRef}
+        type="file"
+        multiple
+        className="hidden"
+        onChange={(e) => {
+          Array.from(e.target.files || []).forEach((f) => addAttachment(f.name, 'file'));
+          e.target.value = '';
+          setOpen(false);
+        }}
+      />
+      <button
+        type="button"
+        onClick={() => setOpen((prev) => !prev)}
+        title="Attach files or context"
+        className={`w-8 h-8 rounded-full flex items-center justify-center transition-colors ${
+          darkMode ? 'text-zinc-400 hover:text-white hover:bg-[#2a2a2f]' : 'text-zinc-600 hover:text-zinc-900 hover:bg-zinc-100'
+        }`}
+      >
+        <Plus className="w-4 h-4" />
+      </button>
+
+      {open && (
+        <div
+          className={`fixed sm:absolute left-2.5 right-2.5 sm:left-0 sm:right-auto sm:w-64 bottom-20 sm:bottom-full sm:mb-2 rounded-2xl border shadow-2xl py-1.5 z-40 text-xs ${
+            darkMode ? 'bg-[#202023] border-[#323238] text-zinc-200' : 'bg-white border-zinc-200 text-zinc-800'
+          }`}
+        >
+          <button
+            type="button"
+            onClick={() => fileInputRef.current?.click()}
+            className={`w-full flex items-center gap-2.5 px-3.5 py-2 text-left ${darkMode ? 'hover:bg-[#2a2a2f]' : 'hover:bg-zinc-100'}`}
+          >
+            <FileText className="w-3.5 h-3.5 text-[#5b9cf6]" />
+            <span>Upload files from device...</span>
+          </button>
+          <button
+            type="button"
+            onClick={() => {
+              addAttachment('Lines 12–40 of auth.ts', 'snippet');
+              setOpen(false);
+            }}
+            className={`w-full flex items-center gap-2.5 px-3.5 py-2 text-left ${darkMode ? 'hover:bg-[#2a2a2f]' : 'hover:bg-zinc-100'}`}
+          >
+            <FileCode className="w-3.5 h-3.5 text-emerald-400" />
+            <span>Attach active selection</span>
+          </button>
+          <button
+            type="button"
+            onClick={() => {
+              addAttachment('nextjs.org/docs/app/ro...', 'url');
+              setOpen(false);
+            }}
+            className={`w-full flex items-center gap-2.5 px-3.5 py-2 text-left ${darkMode ? 'hover:bg-[#2a2a2f]' : 'hover:bg-zinc-100'}`}
+          >
+            <Link2 className="w-3.5 h-3.5 text-amber-400" />
+            <span>Add Next.js App Router docs</span>
+          </button>
+        </div>
+      )}
+    </div>
+  );
+}
+
+export function ComposerModelSelector() {
+  const {
+    model,
+    setModel,
+    effort,
+    setEffort,
+    webSearch,
+    setWebSearch,
+    memoryEnabled,
+    setMemoryEnabled,
+    availableModels,
+    darkMode
+  } = useContext(ComposerContext);
+
+  const [open, setOpen] = useState(false);
+  const containerRef = useRef(null);
+  const ModelIcon = model.icon;
+
+  useEffect(() => {
+    if (!open) return;
+    const onOutside = (e) => {
+      if (containerRef.current && !containerRef.current.contains(e.target)) setOpen(false);
+    };
+    document.addEventListener('mousedown', onOutside);
+    return () => document.removeEventListener('mousedown', onOutside);
+  }, [open]);
+
+  const providers = Array.from(new Set(availableModels.map((m) => m.provider)));
+
+  return (
+    <div ref={containerRef} className="relative min-w-0">
+      <button
+        type="button"
+        onClick={() => setOpen((prev) => !prev)}
+        className={`inline-flex items-center gap-1.5 px-2.5 py-1.5 rounded-full text-xs font-medium transition-colors max-w-full ${
+          darkMode
+            ? 'bg-[#26262a] hover:bg-[#2e2e34] text-zinc-200 border border-[#323238]'
+            : 'bg-zinc-100 hover:bg-zinc-200 text-zinc-800 border border-zinc-200'
+        }`}
+      >
+        <ModelIcon className="w-3.5 h-3.5 shrink-0" />
+        <span className="truncate">{model.name}</span>
+        <span className="hidden md:inline text-zinc-500">· {effort}</span>
+        <ChevronDown className="w-3.5 h-3.5 text-zinc-400 shrink-0" />
+      </button>
+
+      {open && (
+        <div
+          className={`fixed sm:absolute left-2.5 right-2.5 sm:left-0 sm:right-auto sm:w-72 bottom-20 sm:bottom-full sm:mb-2 rounded-2xl border shadow-2xl p-2 z-40 text-xs ${
+            darkMode ? 'bg-[#202023] border-[#323238] text-zinc-200' : 'bg-white border-zinc-200 text-zinc-800'
+          }`}
+        >
+          {providers.map((providerName) => (
+            <div key={providerName} className="mb-1.5">
+              <div className="px-2.5 py-1 text-[10px] font-semibold uppercase tracking-wider text-zinc-500">{providerName}</div>
+              {availableModels
+                .filter((m) => m.provider === providerName)
+                .map((m) => {
+                  const Icon = m.icon;
+                  const active = m.id === model.id;
+                  return (
+                    <button
+                      key={m.id}
+                      type="button"
+                      onClick={() => {
+                        setModel(m);
+                        setOpen(false);
+                      }}
+                      className={`w-full flex items-center justify-between px-2.5 py-2 rounded-xl transition-colors ${
+                        active
+                          ? darkMode
+                            ? 'bg-[#2c2c32] text-white'
+                            : 'bg-zinc-100 text-zinc-950 font-medium'
+                          : darkMode
+                          ? 'hover:bg-[#27272c]'
+                          : 'hover:bg-zinc-50'
+                      }`}
+                    >
+                      <span className="flex items-center gap-2">
+                        <Icon className="w-3.5 h-3.5" />
+                        <span>{m.name}</span>
+                      </span>
+                      {active && <Check className="w-3.5 h-3.5 text-[#5b9cf6]" />}
+                    </button>
+                  );
+                })}
+            </div>
+          ))}
+
+          <div className="my-1.5 border-t border-[#2c2c32]" />
+          <div className="px-2.5 py-1 text-[10px] font-semibold uppercase tracking-wider text-zinc-500">Effort</div>
+          <div className="space-y-0.5 mb-2">
+            {EFFORT_OPTIONS.map((lvl) => {
+              const active = effort === lvl;
+              return (
+                <button
+                  key={lvl}
+                  type="button"
+                  onClick={() => setEffort(lvl)}
+                  className={`w-full flex items-center justify-between px-2.5 py-1.5 rounded-xl transition-colors ${
+                    active
+                      ? darkMode
+                        ? 'bg-[#2c2c32] text-white'
+                        : 'bg-zinc-100 text-zinc-950 font-medium'
+                      : darkMode
+                      ? 'hover:bg-[#27272c]'
+                      : 'hover:bg-zinc-50'
+                  }`}
+                >
+                  <span>{lvl}</span>
+                  {active && <Check className="w-3.5 h-3.5 text-[#5b9cf6]" />}
+                </button>
+              );
+            })}
+          </div>
+
+          <div className="my-1.5 border-t border-[#2c2c32]" />
+          <div className="px-2.5 py-1.5 flex items-center justify-between">
+            <span>Web search</span>
+            <SettingsToggle checked={webSearch} onChange={setWebSearch} />
+          </div>
+          <div className="px-2.5 py-1.5 flex items-center justify-between">
+            <span>Memory</span>
+            <SettingsToggle checked={memoryEnabled} onChange={setMemoryEnabled} />
+          </div>
+        </div>
+      )}
+    </div>
+  );
+}
+
+export function ComposerApprovalSelector() {
+  const { approvalMode, setApprovalMode, darkMode } = useContext(ComposerContext);
+  const [open, setOpen] = useState(false);
+  const containerRef = useRef(null);
+  const current = APPROVAL_OPTIONS.find((a) => a.id === approvalMode) || APPROVAL_OPTIONS[0];
+
+  useEffect(() => {
+    if (!open) return;
+    const onOutside = (e) => {
+      if (containerRef.current && !containerRef.current.contains(e.target)) setOpen(false);
+    };
+    document.addEventListener('mousedown', onOutside);
+    return () => document.removeEventListener('mousedown', onOutside);
+  }, [open]);
+
+  return (
+    <div ref={containerRef} className="relative shrink-0">
+      <button
+        type="button"
+        onClick={() => setOpen((prev) => !prev)}
+        className={`inline-flex items-center gap-1.5 px-2.5 py-1.5 rounded-full text-xs font-medium transition-colors border ${
+          current.risky
+            ? 'bg-rose-500/10 border-rose-500/30 text-rose-400'
+            : darkMode
+            ? 'bg-[#26262a] hover:bg-[#2e2e34] border-[#323238] text-zinc-200'
+            : 'bg-zinc-100 hover:bg-zinc-200 border-zinc-200 text-zinc-700'
+        }`}
+      >
+        <Shield className="w-3.5 h-3.5 shrink-0" />
+        <span className="sm:hidden">{current.shortLabel}</span>
+        <span className="hidden sm:inline">{current.label}</span>
+      </button>
+
+      {open && (
+        <div
+          className={`fixed sm:absolute left-2.5 right-2.5 sm:left-0 sm:right-auto sm:w-72 bottom-20 sm:bottom-full sm:mb-2 rounded-2xl border shadow-2xl p-2 z-40 text-xs ${
+            darkMode ? 'bg-[#202023] border-[#323238] text-zinc-200' : 'bg-white border-zinc-200 text-zinc-800'
+          }`}
+        >
+          <div className="px-2.5 py-1 text-[10px] font-semibold uppercase tracking-wider text-zinc-500">Approvals</div>
+          <div className="space-y-1 mt-1">
+            {APPROVAL_OPTIONS.map((opt) => {
+              const active = approvalMode === opt.id;
+              return (
+                <button
+                  key={opt.id}
+                  type="button"
+                  onClick={() => {
+                    setApprovalMode(opt.id);
+                    setOpen(false);
+                  }}
+                  className={`w-full flex items-center justify-between px-2.5 py-2 rounded-xl text-left transition-colors ${
+                    active
+                      ? darkMode
+                        ? 'bg-[#2c2c32] text-white'
+                        : 'bg-zinc-100 text-zinc-950'
+                      : darkMode
+                      ? 'hover:bg-[#27272c]'
+                      : 'hover:bg-zinc-50'
+                  }`}
+                >
+                  <div className="flex items-start gap-2 min-w-0">
+                    <span className="w-4 mt-0.5 shrink-0 flex items-center justify-center">
+                      {active && <Check className="w-3.5 h-3.5 text-[#5b9cf6]" />}
+                    </span>
+                    <div className="min-w-0">
+                      <div className="font-medium text-white">{opt.label}</div>
+                      <div className="text-[11px] text-zinc-400 mt-0.5">{opt.description}</div>
+                    </div>
+                  </div>
+                  {opt.risky && <span className="text-[11px] font-semibold text-rose-400 shrink-0 ml-2">Risky</span>}
+                </button>
+              );
+            })}
+          </div>
+        </div>
+      )}
+    </div>
+  );
+}
+
+export function ComposerMic() {
+  const { prompt, handlePromptChange, darkMode } = useContext(ComposerContext);
+  const [dictating, setDictating] = useState(false);
+
+  const toggleDictation = () => {
+    if (dictating) {
+      setDictating(false);
+      return;
+    }
+    setDictating(true);
+    setTimeout(() => {
+      setDictating(false);
+      handlePromptChange(prompt ? `${prompt} Check auth middleware cookies` : 'Check auth middleware cookies');
+    }, 900);
+  };
+
+  return (
+    <button
+      type="button"
+      onClick={toggleDictation}
+      title="Dictate into prompt"
+      className={`w-8 h-8 rounded-full flex items-center justify-center transition-colors ${
+        dictating
+          ? 'bg-sky-500/20 text-sky-400 animate-pulse'
+          : darkMode
+          ? 'text-zinc-400 hover:text-white hover:bg-[#2a2a2f]'
+          : 'text-zinc-500 hover:text-zinc-900 hover:bg-zinc-100'
+      }`}
+    >
+      <Mic className="w-4 h-4" />
+    </button>
+  );
+}
+
+export function ComposerSubmit() {
+  const { prompt, attachments, isSubmitting, triggerSubmit, darkMode } = useContext(ComposerContext);
+  if (isSubmitting) return null;
+  const canSend = prompt.trim().length > 0 || attachments.length > 0;
+
+  return (
+    <button
+      type="button"
+      onClick={triggerSubmit}
+      disabled={!canSend}
+      aria-label="Send prompt"
+      className={`w-8 h-8 rounded-full flex items-center justify-center transition-all ${
+        canSend
+          ? darkMode
+            ? 'bg-[#e4e4e7] hover:bg-white text-[#121214]'
+            : 'bg-zinc-900 hover:bg-zinc-800 text-white'
+          : darkMode
+          ? 'bg-[#3f3f46] text-[#18181b] cursor-not-allowed'
+          : 'bg-zinc-200 text-zinc-400 cursor-not-allowed'
+      }`}
+    >
+      <ArrowUp className="w-4 h-4 stroke-[2.25]" />
+    </button>
+  );
+}
+
+export function ComposerStop() {
+  const { isSubmitting, handleStop } = useContext(ComposerContext);
+  if (!isSubmitting) return null;
+
+  return (
+    <button
+      type="button"
+      onClick={handleStop}
+      aria-label="Stop generation"
+      className="w-8 h-8 rounded-full bg-rose-500 hover:bg-rose-400 text-white flex items-center justify-center transition-colors"
+    >
+      <Square className="w-3.5 h-3.5 fill-current" />
+    </button>
+  );
+}
