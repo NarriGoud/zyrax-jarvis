@@ -13,6 +13,37 @@ export function usePiAgentRuntime({ baseUrl = 'http://127.0.0.1:8787' } = {}) {
     return res.json();
   }, [baseUrl]);
 
+  const getSystemStatus = useCallback(async () => {
+    const res = await fetch(`${baseUrl}/system/status`);
+    if (!res.ok) throw new Error(`System status HTTP ${res.status}`);
+    return res.json();
+  }, [baseUrl]);
+
+  const getAppSettings = useCallback(async () => {
+    const res = await fetch(`${baseUrl}/settings/app`);
+    if (!res.ok) throw new Error(`App settings HTTP ${res.status}`);
+    return res.json();
+  }, [baseUrl]);
+
+  const patchAppSettings = useCallback(
+    async (patch) => {
+      const res = await fetch(`${baseUrl}/settings/app`, {
+        method: 'PATCH',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify(patch)
+      });
+      if (!res.ok) throw new Error(`Patch app settings HTTP ${res.status}`);
+      return res.json();
+    },
+    [baseUrl]
+  );
+
+  const getPiMcp = useCallback(async () => {
+    const res = await fetch(`${baseUrl}/settings/pi/mcp`);
+    if (!res.ok) throw new Error(`Pi MCP HTTP ${res.status}`);
+    return res.json();
+  }, [baseUrl]);
+
   const listSessions = useCallback(async () => {
     const res = await fetch(`${baseUrl}/sessions`);
     if (!res.ok) throw new Error(`List sessions HTTP ${res.status}`);
@@ -156,6 +187,10 @@ export function usePiAgentRuntime({ baseUrl = 'http://127.0.0.1:8787' } = {}) {
 
   return {
     checkHealth,
+    getSystemStatus,
+    getAppSettings,
+    patchAppSettings,
+    getPiMcp,
     listSessions,
     createSession,
     deleteSession,

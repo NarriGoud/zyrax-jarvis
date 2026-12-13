@@ -98,6 +98,39 @@ semantics and avoid any shared failure domain.
 - Typed-input interface
 - Any second agent runtime alongside Pi
 
+## Phase 6: Frontend Integration
+
+Completed React frontend integration with the FastAPI gateway (`http://127.0.0.1:8787`) and Pi Agent Runtime:
+
+- Connected React frontend (`frontend/src/App.jsx`, `frontend/src/hooks/usePiAgentRuntime.js`) to FastAPI gateway.
+- Integrated backend health checks (`GET /health`) and session synchronization (`GET /sessions`).
+- Integrated session creation (`POST /sessions`), listing, switching, and deletion (`DELETE /sessions/{session_id}`).
+- Integrated real Pi prompt execution through SSE (`POST /api/agent/run`).
+- Integrated incremental text streaming (`text_delta`) and tool execution event rendering (`tool_call`).
+- Integrated active request cancellation (`POST /api/agent/abort`).
+- Fixed Promise propagation in `runAgentTurn()` so `Composer` maintains its `isSubmitting` state throughout streaming.
+
+## Phase 6.1: Live Browser Verification
+
+Live browser testing was performed against the actual FastAPI gateway (`127.0.0.1:8787`) and Pi runtime. Production build (`vite build`) passed in Phase 6.1.1; Phase 6.1.2 required no code modifications.
+
+| Test | Result |
+|---|---|
+| Backend connection | PASS |
+| Session creation/listing/deletion | PASS |
+| Real Gemini prompt execution | PASS |
+| Incremental text streaming | PASS |
+| Composer recovery | PASS |
+| Active cancellation | PASS |
+| Session recovery after cancellation | PASS |
+| Tool execution event rendering | PASS |
+| Session isolation | PASS |
+| Backend disconnect/reconnect | PASS |
+| Browser console errors | 0 |
+| Thinking event rendering | NOT TESTED |
+
+Note: Thinking events were not verified because the configured Gemini model did not emit `thinking_delta` during testing.
+
 ## Git
 
 `node_modules/`, `.pi/auth.json`, `.pi/sessions/`, `logs/`, `zyrax_env/`, and

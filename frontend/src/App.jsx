@@ -27,9 +27,6 @@ import {
 import {
   COMPOSER_COMMANDS,
   COMPOSER_MENTIONS,
-  INITIAL_CONTEXT_PILLS,
-  INITIAL_SESSIONS,
-  INITIAL_TERMINAL_LOGS,
   MODEL_OPTIONS
 } from './constants/index.js';
 import { WaveformIcon } from './icons/CustomIcons.jsx';
@@ -72,7 +69,7 @@ export default function App() {
 
   const [activeNav, setActiveNav] = useState('workspace');
   const [leftSidebarOpen, setLeftSidebarOpen] = useState(() => (typeof window !== 'undefined' ? window.innerWidth >= 1024 : true));
-  const [rightPanelOpen, setRightPanelOpen] = useState(() => (typeof window !== 'undefined' ? window.innerWidth >= 1280 : false));
+  const [rightPanelOpen, setRightPanelOpen] = useState(false);
   const [rightPanelTab, setRightPanelTab] = useState('browser');
   const [rightPanelWidth, setRightPanelWidth] = useState(680);
   const isResizingRef = useRef(false);
@@ -84,17 +81,29 @@ export default function App() {
   const [shareModalOpen, setShareModalOpen] = useState(false);
   const [copiedShare, setCopiedShare] = useState(false);
 
-  const [sessions, setSessions] = useState(INITIAL_SESSIONS);
-  const [activeSessionId, setActiveSessionId] = useState('sess-1');
+  const [sessions, setSessions] = useState([]);
+  const [activeSessionId, setActiveSessionId] = useState(null);
   const [backendStatus, setBackendStatus] = useState('connecting');
   const {
     checkHealth,
+    getSystemStatus,
+    getAppSettings,
+    patchAppSettings,
+    getPiMcp,
     listSessions,
     createSession,
     deleteSession,
     sendPrompt,
     abortRun
   } = usePiAgentRuntime();
+  const [systemMetrics, setSystemMetrics] = useState(undefined);
+
+  const persistSetting = (section, key, value, setter, prevValue) => {
+    setter(value);
+    patchAppSettings({ [section]: { [key]: value } }).catch(() => {
+      setter(prevValue);
+    });
+  };
   const [sessionSearch, setSessionSearch] = useState('');
   const [editingSessionId, setEditingSessionId] = useState(null);
   const [editingTitle, setEditingTitle] = useState('');
@@ -173,7 +182,7 @@ export default function App() {
 
   const [browserUrl, setBrowserUrl] = useState('http://localhost:3000/dashboard');
   const [browserInput, setBrowserInput] = useState('http://localhost:3000/dashboard');
-  const [terminalLogs, setTerminalLogs] = useState(INITIAL_TERMINAL_LOGS);
+  const [terminalLogs, setTerminalLogs] = useState([]);
   const [terminalCmd, setTerminalCmd] = useState('');
 
   const streamIntervalRef = useRef(null);
@@ -258,6 +267,93 @@ export default function App() {
     if (hr < 18) return 'Good afternoon';
     return 'Good evening';
   };
+
+  useEffect(() => {
+    let cancelled = false;
+    getAppSettings()
+      .then((cfg) => {
+        if (cancelled || !cfg) return;
+        const g = cfg.general || {};
+        const v = cfg.voice_audio || {};
+        if (g.theme) setThemeMode(g.theme);
+        if (g.response_width) setResponseWidth(g.response_width);
+        if (typeof g.send_with_enter === 'boolean') setSendWithEnter(g.send_with_enter);
+        if (typeof g.show_thinking === 'boolean') setShowThinking(g.show_thinking);
+        if (typeof g.show_cost_per_message === 'boolean') setShowCostPerMessage(g.show_cost_per_message);
+        if (typeof v.auto_speak === 'boolean') setAutoSpeak(v.auto_speak);
+        if (typeof v.voice_activation === 'boolean') setWakeWordEnabled(v.voice_activation);
+        if (typeof v.speech_speed === 'number') setTtsSpeed(v.speech_speed);
+        if (v.stt_model) setWhisperModel(v.stt_model);
+        if (v.tts_voice) setPiperVoice(v.tts_voice);
+      })
+      .catch(() => {});
+    getPiMcp()
+      .then((res) => {
+        if (cancelled || !Array.isArray(res?.servers)) return;
+        setMcpServers(
+          res.servers.map((srv) => ({
+            id: srv.name,
+            name: srv.name,
+            transport: srv.type || 'stdio',
+            enabled: srv.enabled ?? true,
+            tools: 0,
+            description: srv.description || ''
+          }))
+        );
+      })
+      .catch(() => {});
+    return () => {
+      cancelled = true;
+    };
+  }, [getAppSettings, getPiMcp]);
+
+  useEffect(() => {
+    if (activeNav !== 'system') return;
+    let cancelled = false;
+    const fetchTelemetry = async () => {
+      try {
+        const data = await getSystemStatus();
+        if (cancelled || !data) return;
+        const c = data.computer || {};
+        const o = data.os || {};
+        setSystemMetrics({
+          cpuPercent: c.cpu_percent ?? 0,
+          cpuModel: '—',
+          cpuThreads: c.cpu_threads ? `${c.cpu_threads} Threads` : '—',
+          ramUsedGb: c.ram_used_gb ?? 0,
+          ramTotalGb: c.ram_total_gb ?? 0,
+          ramSpec: c.ram_percent != null ? `${c.ram_percent}% used` : '—',
+          gpuPercent: c.gpu_percent ?? 0,
+          vramUsedGb: c.gpu_mem_used_gb ?? 0,
+          vramTotalGb: c.gpu_mem_total_gb ?? 0,
+          gpuSpec: c.gpu_name || '—',
+          diskUsedGb: c.disk_used_gb ?? 0,
+          diskTotalGb: c.disk_total_gb ?? 0,
+          diskSpec: c.disk_available_gb != null ? `${c.disk_available_gb} GB free` : '—',
+          audioLatencyMs: 0,
+          jarvisRssMb: 0,
+          piHeapMb: 0,
+          vectorIndexMb: 0,
+          osName: o.version || o.name || '—',
+          kernelArch: o.arch ? `${o.kernel || ''} (${o.arch})`.trim() : '—',
+          hostname: o.hostname || '—',
+          gpuDriver: c.gpu_driver || '—',
+          uptime: c.uptime || '—'
+        });
+        if (Array.isArray(data.services)) {
+          setSystemServices(data.services);
+        }
+      } catch {
+        // Leave existing metrics or defaults if backend is unavailable
+      }
+    };
+    fetchTelemetry();
+    const timer = setInterval(fetchTelemetry, 5000);
+    return () => {
+      cancelled = true;
+      clearInterval(timer);
+    };
+  }, [activeNav, getSystemStatus]);
 
   useEffect(() => {
     let cancelled = false;
@@ -383,6 +479,7 @@ export default function App() {
   };
 
   const runAgentTurn = ({ text, attachments = [], viaVoice = false }) => {
+    if (!activeSession) return;
     const targetSessionId = activeSession.id;
     if (activeSession.messages?.some((m) => m.isStreaming)) {
       return;
@@ -586,29 +683,24 @@ export default function App() {
   };
 
   const handleComposerStop = () => {
+    if (!activeSession) return;
     abortRun(activeSession.id);
     setVoiceStage('idle');
     setSessions((prev) =>
       prev.map((s) =>
-        s.id === activeSession.id ? { ...s, messages: s.messages.map((m) => (m.isStreaming ? { ...m, isStreaming: false } : m)) } : s
+        s.id === activeSession?.id ? { ...s, messages: s.messages.map((m) => (m.isStreaming ? { ...m, isStreaming: false } : m)) } : s
       )
     );
   };
 
   const handleStartVoiceCapture = () => {
-    setVoiceStage('listening');
+    setVoiceStage('idle');
     setLiveTranscript('');
-    if (voiceTimerRef.current) clearTimeout(voiceTimerRef.current);
-    voiceTimerRef.current = setTimeout(() => {
-      setLiveTranscript('Check layout.tsx hydration and verify dashboard metrics');
-    }, 900);
   };
 
   const handleStopAndSendVoice = () => {
-    if (voiceTimerRef.current) clearTimeout(voiceTimerRef.current);
-    const spoken = liveTranscript.trim() || 'Check layout.tsx hydration and verify dashboard metrics';
+    setVoiceStage('idle');
     setLiveTranscript('');
-    runAgentTurn({ text: spoken, attachments: [], viaVoice: true });
   };
 
   const handleTerminalSubmit = (e) => {
@@ -630,7 +722,7 @@ export default function App() {
   };
 
   const filteredSessions = sessions.filter((s) => s.title.toLowerCase().includes(sessionSearch.toLowerCase()));
-  const isEmptyNewSession = activeSession && activeSession.messages.length === 0;
+  const isEmptyNewSession = !activeSession || activeSession.messages.length === 0;
   const maxChatWidth = responseWidth === 'wide' ? 'max-w-5xl' : 'max-w-3xl';
 
   return (
@@ -1002,6 +1094,7 @@ export default function App() {
         ) : activeNav === 'system' ? (
           <SystemTelemetryView
             darkMode={darkMode}
+            metrics={systemMetrics}
             services={systemServices}
             onToggleService={(id) =>
               setSystemServices((prev) => prev.map((s) => (s.id === id ? { ...s, status: s.status === 'online' ? 'offline' : 'online' } : s)))
@@ -1040,7 +1133,7 @@ export default function App() {
                 aria-label="Message"
                 mentions={COMPOSER_MENTIONS}
                 commands={COMPOSER_COMMANDS}
-                initialAttachments={activeSession.prefillAttachments || INITIAL_CONTEXT_PILLS}
+                initialAttachments={activeSession?.prefillAttachments || []}
                 model={selectedModel}
                 setModel={setSelectedModel}
                 effort={selectedEffort}
@@ -1080,7 +1173,7 @@ export default function App() {
           <>
             <div style={{ scrollbarGutter: 'stable' }} className="flex-1 overflow-y-auto px-3 sm:px-6 py-4 sm:py-6">
               <div className={`w-full ${maxChatWidth} mx-auto space-y-5`}>
-                {activeSession.messages.map((msg) => {
+                {(activeSession?.messages || []).map((msg) => {
                   const isUser = msg.role === 'user';
                   const isMatch = matchingMessageIds.includes(msg.id);
                   const isFocused = focusedMatchMessageId === msg.id;
@@ -1332,23 +1425,23 @@ export default function App() {
         onClose={() => setSettingsOpen(false)}
         initialTab={settingsTab}
         themeMode={themeMode}
-        setThemeMode={setThemeMode}
+        setThemeMode={(v) => persistSetting('general', 'theme', v, setThemeMode, themeMode)}
         responseWidth={responseWidth}
-        setResponseWidth={setResponseWidth}
+        setResponseWidth={(v) => persistSetting('general', 'response_width', v, setResponseWidth, responseWidth)}
         sendWithEnter={sendWithEnter}
-        setSendWithEnter={setSendWithEnter}
+        setSendWithEnter={(v) => persistSetting('general', 'send_with_enter', v, setSendWithEnter, sendWithEnter)}
         showThinking={showThinking}
-        setShowThinking={setShowThinking}
+        setShowThinking={(v) => persistSetting('general', 'show_thinking', v, setShowThinking, showThinking)}
         showCostPerMessage={showCostPerMessage}
-        setShowCostPerMessage={setShowCostPerMessage}
+        setShowCostPerMessage={(v) => persistSetting('general', 'show_cost_per_message', v, setShowCostPerMessage, showCostPerMessage)}
         whisperModel={whisperModel}
-        setWhisperModel={setWhisperModel}
+        setWhisperModel={(v) => persistSetting('voice_audio', 'stt_model', v, setWhisperModel, whisperModel)}
         piperVoice={piperVoice}
-        setPiperVoice={setPiperVoice}
+        setPiperVoice={(v) => persistSetting('voice_audio', 'tts_voice', v, setPiperVoice, piperVoice)}
         wakeWordEnabled={wakeWordEnabled}
-        setWakeWordEnabled={setWakeWordEnabled}
+        setWakeWordEnabled={(v) => persistSetting('voice_audio', 'voice_activation', v, setWakeWordEnabled, wakeWordEnabled)}
         autoSpeak={autoSpeak}
-        setAutoSpeak={setAutoSpeak}
+        setAutoSpeak={(v) => persistSetting('voice_audio', 'auto_speak', v, setAutoSpeak, autoSpeak)}
         mcpServers={mcpServers}
         setMcpServers={setMcpServers}
         enabledModelIds={enabledModelIds}

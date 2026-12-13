@@ -16,8 +16,9 @@ from fastapi.middleware.cors import CORSMiddleware
 from loguru import logger
 
 from zyrax.core.coordinator import Coordinator
+from zyrax.config.settings import AppSettingsStore
 from zyrax.observability import get_observability_worker
-from zyrax.api.routers import agent, health, sessions
+from zyrax.api.routers import agent, health, pi_settings, sessions, settings, system
 
 
 class _UvicornAccessErrorFilter(logging.Filter):
@@ -50,6 +51,10 @@ async def lifespan(app: FastAPI):
     _configure_access_filter()
     worker = get_observability_worker()
     await worker.start()
+
+    settings_store = AppSettingsStore()
+    settings_store.load()
+    app.state.settings_store = settings_store
 
     provider = os.environ.get("ZYRAX_PI_PROVIDER") or None
     model = os.environ.get("ZYRAX_PI_MODEL") or None
@@ -93,6 +98,9 @@ def create_app() -> FastAPI:
     application.include_router(health.router)
     application.include_router(sessions.router)
     application.include_router(agent.router)
+    application.include_router(system.router)
+    application.include_router(settings.router)
+    application.include_router(pi_settings.router)
 
     return application
 

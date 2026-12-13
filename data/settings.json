@@ -1,0 +1,21 @@
+{
+  "general": {
+    "theme": "dark",
+    "response_width": "standard",
+    "send_with_enter": true,
+    "show_thinking": false,
+    "show_cost_per_message": true
+  },
+  "voice_audio": {
+    "input_device": null,
+    "output_device": null,
+    "stt_provider": "whisper",
+    "stt_model": "ggml-tiny.en",
+    "tts_provider": "piper",
+    "tts_model": "en_US-lessac-medium",
+    "tts_voice": "en_US-lessac-medium",
+    "speech_speed": 1.0,
+    "auto_speak": true,
+    "voice_activation": false
+  }
+}
