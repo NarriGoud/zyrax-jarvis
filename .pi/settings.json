@@ -2,6 +2,6 @@
   "$schema": "https://pi.dev/schemas/settings.schema.json",
   "defaultProvider": "google",
   "defaultModel": "gemini-2.5-flash",
-  "defaultThinkingLevel": "medium",
+  "defaultThinkingLevel": "low",
   "quietStartup": "header"
 }
