@@ -137,6 +137,14 @@ async def run_agent(
             detail=f"Session '{body.sessionId}' is already executing",
         )
 
+    mode = (body.approvalMode or "ask").strip().lower()
+    if mode not in {"ask", "edits", "full"}:
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST,
+            detail=f"Invalid approvalMode '{body.approvalMode}'. Must be 'ask', 'edits', or 'full'.",
+        )
+    session.approval_mode = mode
+
     resolved_agent: Optional[Dict[str, Any]] = None
     if body.agentId:
         agents = _agent_specs(coordinator)
@@ -159,6 +167,31 @@ async def run_agent(
     queue: asyncio.Queue[Optional[Dict[str, Any]]] = asyncio.Queue()
 
     def _on_pi_event(record: Dict[str, Any]) -> None:
+        if record.get("type") == "extension_ui_request" and record.get("method") == "confirm":
+            req_id = record.get("id")
+            if req_id and session.is_approval_pending(req_id):
+                tool_name = "unknown"
+                tool_args: Dict[str, Any] = {}
+                try:
+                    parsed = json.loads(record.get("message") or "{}")
+                    if isinstance(parsed, dict):
+                        tool_name = str(parsed.get("toolName") or tool_name)
+                        if isinstance(parsed.get("input"), dict):
+                            tool_args = parsed["input"]
+                except Exception:
+                    pass
+                loop.call_soon_threadsafe(
+                    queue.put_nowait,
+                    {
+                        "type": "approval_required",
+                        "requestId": req_id,
+                        "sessionId": session.session_id,
+                        "toolName": tool_name,
+                        "args": tool_args,
+                        "status": "pending",
+                    },
+                )
+            return
         translated = _translate_pi_event(record)
         if translated is not None:
             loop.call_soon_threadsafe(queue.put_nowait, translated)
@@ -260,12 +293,26 @@ async def abort_agent(
 
 
 @router.post("/approve")
-async def approve_agent_action(body: AgentApproveRequest) -> dict:
-    """Interactive approval endpoint (not supported by current Pi RPC --approve mode)."""
-    raise HTTPException(
-        status_code=status.HTTP_501_NOT_IMPLEMENTED,
-        detail=(
-            "Interactive tool approval is not supported: PiRpcClient currently "
-            "runs Pi with '--approve' and does not expose an approval RPC command."
-        ),
-    )
+async def approve_agent_action(
+    body: AgentApproveRequest,
+    coordinator: Coordinator = Depends(get_coordinator),
+) -> dict:
+    """Approve or reject a pending tool execution for a session."""
+    session = coordinator.get_session(body.sessionId)
+    if session is None:
+        raise HTTPException(
+            status_code=status.HTTP_404_NOT_FOUND,
+            detail=f"Session '{body.sessionId}' not found",
+        )
+    try:
+        return session.resolve_approval(body.approvalId, body.approved)
+    except KeyError as exc:
+        raise HTTPException(
+            status_code=status.HTTP_404_NOT_FOUND,
+            detail=str(exc),
+        ) from exc
+    except PiRpcError as exc:
+        raise HTTPException(
+            status_code=status.HTTP_502_BAD_GATEWAY,
+            detail=str(exc),
+        ) from exc

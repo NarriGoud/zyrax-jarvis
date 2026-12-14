@@ -235,7 +235,7 @@ export function usePiAgentRuntime({ baseUrl = 'http://127.0.0.1:8787' } = {}) {
             const evt = JSON.parse(clean);
             if (evt.type === 'thinking_delta') onThinkingDelta?.(evt.text);
             else if (evt.type === 'tool_call') onToolCall?.(evt.tool);
-            else if (evt.type === 'approval_required') onApprovalRequired?.(evt.approval);
+            else if (evt.type === 'approval_required') onApprovalRequired?.(evt.approval || evt);
             else if (evt.type === 'text_delta') onTextDelta?.(evt.text);
             else if (evt.type === 'error') onError?.(new Error(evt.error || 'Pi runtime error'));
             else if (evt.type === 'done') {
@@ -282,7 +282,24 @@ export function usePiAgentRuntime({ baseUrl = 'http://127.0.0.1:8787' } = {}) {
     [baseUrl]
   );
 
+  const approveTool = useCallback(
+    async ({ sessionId, requestId, approved }) => {
+      const res = await fetch(`${baseUrl}/api/agent/approve`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ sessionId, approvalId: requestId, approved })
+      });
+      if (!res.ok) {
+        const err = await res.json().catch(() => ({}));
+        throw new Error(err.detail || `Approval HTTP ${res.status}`);
+      }
+      return res.json();
+    },
+    [baseUrl]
+  );
+
   return {
+    approveTool,
     checkHealth,
     getSystemStatus,
     getAppSettings,

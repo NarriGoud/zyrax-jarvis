@@ -100,14 +100,14 @@ class PiRpcClient:
 
         if self.persistent_session:
             args = [
-                "node", self.cli_path, "--mode", "rpc", "--session-id", self.session_id, "--approve",
+                "node", self.cli_path, "--mode", "rpc", "--session-id", self.session_id,
             ]
             if self.session_dir:
                 os.makedirs(self.session_dir, exist_ok=True)
                 args.extend(["--session-dir", self.session_dir])
         else:
             args = [
-                "node", self.cli_path, "--mode", "rpc", "--no-session", "--approve",
+                "node", self.cli_path, "--mode", "rpc", "--no-session",
             ]
         if self.provider:
             args.extend(["--provider", self.provider])
@@ -494,6 +494,20 @@ class PiRpcClient:
         return self.send_command(
             "set_thinking_level", {"level": level}, timeout=timeout
         )
+
+    def send_extension_ui_response(self, request_id: str, confirmed: bool) -> None:
+        """Send an extension_ui_response back to Pi's stdin without waiting for a command ack."""
+        if self.process is None or self.process.stdin is None or not self.is_running:
+            raise PiRpcError("Pi subprocess is not running")
+        payload = {
+            "type": "extension_ui_response",
+            "id": request_id,
+            "confirmed": bool(confirmed),
+        }
+        line = (json.dumps(payload, separators=(",", ":")) + "\n").encode("utf-8")
+        with self._stdin_lock:
+            self.process.stdin.write(line)
+            self.process.stdin.flush()
 
     def new_session(self, timeout: float = 15.0) -> Dict[str, Any]:
         return self.send_command("new_session", timeout=timeout)

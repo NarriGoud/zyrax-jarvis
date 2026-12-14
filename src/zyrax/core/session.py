@@ -11,6 +11,7 @@ agent reasoning, tool selection/execution, MCP, and model management.
 
 from __future__ import annotations
 
+import json
 import threading
 import uuid
 from typing import Any, Callable, Dict, List, Optional
@@ -80,12 +81,71 @@ class Session:
         self._collector: Optional["_EventCollector"] = None
         self._request_done = threading.Event()
         self._request_done.set()
+        self.approval_mode: str = "ask"
+        self._pending_approvals: Dict[str, Dict[str, Any]] = {}
+        self._approval_lock = threading.Lock()
         self._process_unsubscribe = self.client.on_event(self._on_client_event)
 
+    _EDIT_ALLOWLIST = frozenset({"read", "write", "edit", "grep", "find", "ls"})
+
+    def is_approval_pending(self, request_id: str) -> bool:
+        with self._approval_lock:
+            return request_id in self._pending_approvals
+
+    def resolve_approval(self, request_id: str, approved: bool) -> Dict[str, Any]:
+        with self._approval_lock:
+            pending = self._pending_approvals.pop(request_id, None)
+        if pending is None:
+            raise KeyError(f"No pending approval request '{request_id}' for session '{self.session_id}'")
+        self.client.send_extension_ui_response(request_id, approved)
+        return {
+            "status": "approved" if approved else "rejected",
+            "requestId": request_id,
+            "sessionId": self.session_id,
+            "toolName": pending.get("toolName"),
+        }
+
     def _on_client_event(self, record: Dict[str, Any]) -> None:
-        """Mark the session unusable if its Pi subprocess exits unexpectedly."""
-        if record.get("type") != "process_exited":
+        """Handle Pi process exit and extension_ui_request approval prompts."""
+        ev_type = record.get("type")
+        if ev_type == "extension_ui_request" and record.get("method") == "confirm":
+            req_id = record.get("id")
+            if not req_id:
+                return
+            tool_name = "unknown"
+            tool_args: Dict[str, Any] = {}
+            try:
+                parsed = json.loads(record.get("message") or "{}")
+                if isinstance(parsed, dict):
+                    tool_name = str(parsed.get("toolName") or tool_name)
+                    if isinstance(parsed.get("input"), dict):
+                        tool_args = parsed["input"]
+            except Exception:
+                pass
+
+            if self.approval_mode == "full" or (
+                self.approval_mode == "edits" and tool_name in self._EDIT_ALLOWLIST
+            ):
+                try:
+                    self.client.send_extension_ui_response(req_id, True)
+                except PiRpcError:
+                    pass
+                return
+
+            with self._approval_lock:
+                self._pending_approvals[req_id] = {
+                    "id": req_id,
+                    "session_id": self.session_id,
+                    "toolName": tool_name,
+                    "args": tool_args,
+                    "status": "pending",
+                }
             return
+
+        if ev_type != "process_exited":
+            return
+        with self._approval_lock:
+            self._pending_approvals.clear()
         with self._state_lock:
             if self.state != self.CLOSED:
                 self.state = self.FAILED

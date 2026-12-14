@@ -177,6 +177,7 @@ export default function App() {
     deleteSession,
     resumeSession,
     sendPrompt,
+    approveTool,
     abortRun
   } = usePiAgentRuntime();
   const [systemMetrics, setSystemMetrics] = useState(undefined);
@@ -902,6 +903,32 @@ export default function App() {
           )
         );
       },
+      onApprovalRequired: (evt) => {
+        if (!evt?.requestId) return;
+        setSessions((prev) =>
+          prev.map((s) =>
+            s.id === targetSessionId
+              ? {
+                  ...s,
+                  messages: s.messages.map((m) =>
+                    m.id === assistantMsgId
+                      ? {
+                          ...m,
+                          pendingApproval: {
+                            requestId: evt.requestId,
+                            sessionId: evt.sessionId || targetSessionId,
+                            tool: evt.toolName || 'tool',
+                            command: JSON.stringify(evt.args || {}, null, 2),
+                            status: 'pending'
+                          }
+                        }
+                      : m
+                  )
+                }
+              : s
+          )
+        );
+      },
       onTextDelta: (delta) => {
         setSessions((prev) =>
           prev.map((s) =>
@@ -965,54 +992,42 @@ export default function App() {
     });
   };
 
-  const handleApprovePendingTool = (messageId) => {
-    const targetSessionId = activeSession.id;
-    const msg = activeSession.messages.find((m) => m.id === messageId);
-    if (!msg?.pendingApproval) return;
-    const { command, fullReply } = msg.pendingApproval;
-
-    setTerminalLogs((prev) => [...prev, { type: 'command', text: `$ ${command}` }, { type: 'success', text: 'PASS  src/lib/auth.test.ts (6 passed) — 0.94s' }]);
-
-    setSessions((prev) =>
-      prev.map((s) =>
-        s.id === targetSessionId
-          ? {
-              ...s,
-              messages: s.messages.map((m) =>
-                m.id === messageId
-                  ? {
-                      ...m,
-                      pendingApproval: null,
-                      toolCalls: [{ id: `tc-${Date.now()}`, type: 'terminal', name: 'terminal.exec', title: command, status: 'completed', duration: '0.94s', summary: 'PASS src/lib/auth.test.ts (6/6 assertions)' }]
-                    }
-                  : m
-              )
-            }
-          : s
-      )
-    );
-
-    setVoiceStage('thinking');
-    streamAssistantReply(targetSessionId, messageId, fullReply, () => {
-      if (autoSpeak) {
-        setVoiceStage('speaking');
-        setTimeout(() => setVoiceStage('idle'), 2400);
-      } else {
-        setVoiceStage('idle');
-      }
-    });
+  const handleApprovePendingTool = async (messageId) => {
+    const targetSessionId = activeSession?.id;
+    const msg = activeSession?.messages.find((m) => m.id === messageId);
+    if (!targetSessionId || !msg?.pendingApproval?.requestId) return;
+    const { requestId, sessionId } = msg.pendingApproval;
+    try {
+      await approveTool({ sessionId: sessionId || targetSessionId, requestId, approved: true });
+      setSessions((prev) =>
+        prev.map((s) =>
+          s.id === targetSessionId
+            ? { ...s, messages: s.messages.map((m) => (m.id === messageId ? { ...m, pendingApproval: null } : m)) }
+            : s
+        )
+      );
+    } catch (err) {
+      if (typeof window !== 'undefined') window.alert(err?.message || 'Approval failed');
+    }
   };
 
-  const handleRejectPendingTool = (messageId) => {
-    const targetSessionId = activeSession.id;
-    setSessions((prev) =>
-      prev.map((s) =>
-        s.id === targetSessionId
-          ? { ...s, messages: s.messages.map((m) => (m.id === messageId ? { ...m, pendingApproval: null, isStreaming: false, content: 'Tool execution was declined by user.' } : m)) }
-          : s
-      )
-    );
-    setVoiceStage('idle');
+  const handleRejectPendingTool = async (messageId) => {
+    const targetSessionId = activeSession?.id;
+    const msg = activeSession?.messages.find((m) => m.id === messageId);
+    if (!targetSessionId || !msg?.pendingApproval?.requestId) return;
+    const { requestId, sessionId } = msg.pendingApproval;
+    try {
+      await approveTool({ sessionId: sessionId || targetSessionId, requestId, approved: false });
+      setSessions((prev) =>
+        prev.map((s) =>
+          s.id === targetSessionId
+            ? { ...s, messages: s.messages.map((m) => (m.id === messageId ? { ...m, pendingApproval: null } : m)) }
+            : s
+        )
+      );
+    } catch (err) {
+      if (typeof window !== 'undefined') window.alert(err?.message || 'Rejection failed');
+    }
   };
 
   const handleComposerStop = () => {
