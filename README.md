@@ -1,163 +1,173 @@
-# ZYRAX
+# ZYRAX Jarvis (V1.0.0)
 
-ZYRAX is a voice-first assistant built on the Pipecat framework, with the Pi Coding Agent
-(`@earendil-works/pi-coding-agent`) as its sole agent runtime.
+**ZYRAX Jarvis** is a local-first AI agent workspace built around the **Pi Agent Runtime** (`@earendil-works/pi-coding-agent`), exposed through a **FastAPI** gateway and a **React + Vite** web interface.
 
-## Project layout
+---
 
+## Overview & Key Capabilities
+
+- **Pi-Native Agent Execution:** Pi Agent Runtime is the sole agent runtime, owning reasoning, tool execution, model/provider management, MCP servers, skills, extensions, and native `.jsonl` session history.
+- **Persistent Sessions:** Conversations survive backend restarts via `SessionRegistryStore` (`data/sessions.json`) and Pi's native session files (`data/pi_sessions/`).
+- **Context & Memory:** Long-term memory powered by the migrated **Memory MCP** server (`src/zyrax/mcp/memory/server.py`) with cross-platform file locking (`msvcrt` on Windows, `fcntl.flock` on Linux/POSIX) and a real-data Context & Memory UI.
+- **File Attachments:** Chunked streaming uploads (`POST /api/attachments/upload`) supporting images (PNG, JPEG, WebP via Pi `ImageContent`), text/source-code files, and PDF text extraction (`pypdf`), with session-scoped storage (`data/uploads/{session_id}/`).
+- **Composer & Chat UX:** Multi-line auto-resizing composer, Edit Message, Copy Response, smart auto-scrolling with floating scroll-to-bottom button, collapsible Chain of Thought & bounded tool output cards, Composer Agent Selector, and enforced Approval Modes (`ask`, `edits`, `full`) via `.pi/extensions/zyrax-approval.js`.
+- **Browser Preview & Playwright MCP:** `BrowserMonitor` (`src/zyrax/browser/monitor.py`) streams Chromium CDP (`:9222`) screencast frames over `/ws/browser` while Playwright MCP (`@playwright/mcp@0.0.86`) attaches to the same browser instance.
+
+---
+
+## Architecture Overview
+
+| Component | Role |
+|---|---|
+| **Pi Agent Runtime** | Sole agent runtime: LLM calls, tools, MCP, skills, extensions, and native session history. |
+| **FastAPI (`src/zyrax/api/`)** | Thin HTTP/SSE/WebSocket gateway for sessions, agent runs, approvals, attachments, memory, settings, and browser streaming. |
+| **React + Vite (`frontend/`)** | Web UI with runtime configuration (`window.__ZYRAX_CONFIG__` via `frontend/src/config/runtime.js`). |
+| **Pipecat (`src/zyrax/voice/`)** | Separate, optional local voice I/O pipeline (`Whisper STT` + `Piper TTS`), not an agent runtime. |
+
+---
+
+## Technology Stack
+
+- **Backend:** Python 3.12, FastAPI, Uvicorn, Pydantic, `pypdf`, `mcp`, `websocket-client`, `websockets`, `loguru`
+- **Agent Runtime:** Node.js 22 (`>=22.19.0`), `@earendil-works/pi-coding-agent@1.8.0`, `@playwright/mcp@0.0.86`
+- **Frontend:** React 19, Vite 8, Tailwind CSS 4, `marked`, `lucide-react`
+- **Voice (Optional):** `pipecat-ai`, `piper-tts`, `onnxruntime`, `sounddevice`, `soundfile`
+
+---
+
+## Project Structure
+
+```text
+zyrax/
+├── .pi/                        # Pi config (mcp.json, settings.json, SYSTEM.md, extensions/)
+├── data/                       # Runtime data (settings.json tracked; sessions/memory/uploads ignored)
+├── deployment/
+│   └── backend/Dockerfile      # Dedicated lean backend Docker image (zyrax-backend:1.0.0)
+├── frontend/                   # React + Vite frontend
+├── src/zyrax/
+│   ├── api/                    # FastAPI app and routers
+│   ├── browser/                # BrowserMonitor (CDP screencast)
+│   ├── config/                 # AppSettingsStore
+│   ├── core/                   # Coordinator, Session, PiRpcClient, SessionRegistryStore
+│   ├── mcp/memory/             # Memory MCP server
+│   └── voice/                  # Optional Pipecat voice gateway
+├── tests/                      # Backend unit and integration tests
+├── .env.example                # Environment variable template
+├── requirements.txt            # Standard local laptop installation contract
+├── requirements-backend.txt    # Backend Docker image dependencies
+└── requirements-voice.txt      # Voice environment dependencies
 ```
-src/zyrax/
-  voice/        Pipecat voice gateway (STT -> agent -> TTS). Unchanged by Migration 2A.
-  utils/
-    logger.py          Centralized Loguru config + non-blocking log handoff.
-    logging_worker.py  Bounded-queue background worker writing structured JSONL.
-.pi/
-  settings.json Project-level Pi settings (default provider/model placeholders).
-  SYSTEM.md     Project system prompt.
-  mcp.json      Project MCP server declarations (no secrets).
-package.json    @earendil-works/pi-coding-agent@1.8.0 (Node.js >= 22.19.0).
-requirements.txt Python voice-gateway dependencies.
+
+---
+
+## Prerequisites
+
+- **Python:** 3.12+
+- **Node.js:** 22.19.0+ and npm
+- **At least one LLM provider key** (`GEMINI_API_KEY`, `ANTHROPIC_API_KEY`, or `OPENAI_API_KEY`)
+
+---
+
+## Local Installation & Setup
+
+### 1. Python Environment
+```powershell
+python -m venv zyrax_env
+.\zyrax_env\Scripts\Activate.ps1
+pip install -r requirements.txt
 ```
 
-## Pi Coding Agent (Migration 2A)
+### 2. Node.js Dependencies
+```powershell
+npm ci
+```
 
-Pi is the sole agent runtime. ZYRAX Core (deferred) will spawn Pi as a child process in
-RPC mode (`pi --mode rpc --no-session`) and drive it over JSONL stdin/stdout. Pi owns all
-agent reasoning, tool selection/execution, MCP, and model management. No second reasoning
-loop, tool selector, MCP registry, or model manager is implemented alongside Pi.
+### 3. Configuration
+Copy `.env.example` to `.env` and configure your provider API key(s):
+- `GEMINI_API_KEY` / `ANTHROPIC_API_KEY` / `OPENAI_API_KEY`
+- `ZYRAX_PORT` (default `8787`)
+- `ZYRAX_CDP_PORT` (default `9222`)
+- `ZYRAX_MEMORY_FILE` (optional override for `data/memory.json`)
 
-### Prerequisites
+---
 
-- Node.js >= 22.19.0 (Pi engine requirement)
-- Python 3.12.2 + the packages in `requirements.txt` (voice gateway)
-
-### Install
+## Running Backend & Frontend Locally
 
 ```powershell
-# In D:\zyrax
-npm install
+# Terminal 1: FastAPI backend
+$env:PYTHONPATH = "D:\zyrax\src"
+.\zyrax_env\Scripts\python.exe -m uvicorn zyrax.api.app:app --host 127.0.0.1 --port 8787
+
+# Terminal 2: Vite dev server
+cd frontend
+..\node_modules\.bin\vite.cmd
 ```
 
-This installs `@earendil-works/pi-coding-agent@1.8.0` into `node_modules/`. The CLI is
-available at `node_modules/.bin/pi.cmd`.
+---
 
-Verify:
-```powershell
-node_modules/.bin/pi.cmd --version   # -> 1.8.0
-node_modules/.bin/pi.cmd --mode rpc --no-session --help
-```
+## Docker Deployment (Backend Only)
 
-### Provider / API key (never commit secrets)
+A dedicated lean backend image is defined in `deployment/backend/Dockerfile` using `requirements-backend.txt`:
 
-Pi needs a cloud model provider and API key. Configure these per-machine, never in git:
-
-- User-level settings: `~/.pi/agent/settings.json` (`defaultProvider`, `defaultModel`)
-- Credentials: `~/.pi/agent/auth.json` (or environment variables such as
-  `GOOGLE_API_KEY`, `ANTHROPIC_API_KEY`, `OPENAI_API_KEY`, ...)
-- Project-level provider/model: `.pi/settings.json` (`defaultProvider`, `defaultModel`)
-  — currently placeholders; set these once a provider is selected.
-
-API keys must never be written to `.pi/`, `logs/`, or any project file. The logging
-worker redacts known secret patterns before any output.
-
-### Environment variables
-
-| Variable | Purpose |
-|---|---|
-| `PI_CODING_AGENT_DIR` | Relocate Pi config dir (default `~/.pi/agent`) |
-| `PI_CODING_AGENT_SESSION_DIR` | Relocate Pi session storage |
-| `PI_OFFLINE=1` | Disable network calls to pi.dev (air-gapped / offline) |
-
-### RPC session model
-
-One `pi --mode rpc --no-session` subprocess **per session** is the selected process model.
-A live test confirmed that a single subprocess *can* multiplex independent sessions
-(`new_session` + `switch_session` by `sessionId` work, `messageCount` resets per session),
-but per-session subprocesses give maximal isolation for the per-conversation voice-gateway
-semantics and avoid any shared failure domain.
-
-### Verified capabilities (Migration 2A)
-
-- Genuine cloud model response + streaming (`message_update` / `text_delta`)
-- Built-in tool execution (read tool invoked for file reads)
-- Multi-step agent tasks (multiple sequential tool calls)
-- Session independence + `switch_session` by `sessionId`
-- Cancellation (`abort`) returns process to idle (`isStreaming: false`)
-- Provider/model error surfaced in event stream; recovery via `set_model`
-- Asynchronous logging: non-blocking, structured JSONL, secret redaction, failure
-  isolation, graceful shutdown (queue drain + flush)
-
-### Deferred (out of scope for Migration 2A)
-
-- ZYRAX Core integration (`src/zyrax/core/`, `src/zyrax/integrations/pi/`)
-- Modifications to `src/zyrax/voice/` (Pipecat voice gateway)
-- Observability/telemetry worker, MLflow
-- Frontend
-- Local LLM (llama.cpp)
-- Wake-word detection
-- Typed-input interface
-- Any second agent runtime alongside Pi
-
-## Phase 6: Frontend Integration
-
-Completed React frontend integration with the FastAPI gateway (`http://127.0.0.1:8787`) and Pi Agent Runtime:
-
-- Connected React frontend (`frontend/src/App.jsx`, `frontend/src/hooks/usePiAgentRuntime.js`) to FastAPI gateway.
-- Integrated backend health checks (`GET /health`) and session synchronization (`GET /sessions`).
-- Integrated session creation (`POST /sessions`), listing, switching, and deletion (`DELETE /sessions/{session_id}`).
-- Integrated real Pi prompt execution through SSE (`POST /api/agent/run`).
-- Integrated incremental text streaming (`text_delta`) and tool execution event rendering (`tool_call`).
-- Integrated active request cancellation (`POST /api/agent/abort`).
-- Fixed Promise propagation in `runAgentTurn()` so `Composer` maintains its `isSubmitting` state throughout streaming.
-
-## Phase 6.1: Live Browser Verification
-
-Live browser testing was performed against the actual FastAPI gateway (`127.0.0.1:8787`) and Pi runtime. Production build (`vite build`) passed in Phase 6.1.1; Phase 6.1.2 required no code modifications.
-
-| Test | Result |
-|---|---|
-| Backend connection | PASS |
-| Session creation/listing/deletion | PASS |
-| Real Gemini prompt execution | PASS |
-| Incremental text streaming | PASS |
-| Composer recovery | PASS |
-| Active cancellation | PASS |
-| Session recovery after cancellation | PASS |
-| Tool execution event rendering | PASS |
-| Session isolation | PASS |
-| Backend disconnect/reconnect | PASS |
-| Browser console errors | 0 |
-| Thinking event rendering | NOT TESTED |
-
-Note: Thinking events were not verified because the configured Gemini model did not emit `thinking_delta` during testing.
-
-## Git
-
-`node_modules/`, `.pi/auth.json`, `.pi/sessions/`, `logs/`, `zyrax_env/`, and
-`assets/*` are git-ignored. Only source, `package.json`, `.pi/{settings.json,SYSTEM.md,mcp.json}`,
-and `requirements.txt` are committed.
-
-
-## Docker & Sandbox Deployment (JEE)
-
-### Build Image
 ```bash
-docker build -t zyrax:v1 .
-```
+docker build -f deployment/backend/Dockerfile -t zyrax-backend:1.0.0 .
 
-### Run Container
-```bash
-docker run -d --name zyrax \
+docker run -d --name zyrax-backend \
   -p 8787:8787 \
   -e GEMINI_API_KEY="your-key" \
   -v zyrax_data:/app/data \
-  zyrax:v1
-```
+  zyrax-backend:1.0.0
 
-### Verify Readiness
-```bash
 curl -f http://127.0.0.1:8787/health
 ```
-- UI is served at `http://127.0.0.1:8787/`.
-- Persistent data (`sessions.json`, `pi_sessions/`, `uploads/`, `memory.json`, `settings.json`) is stored in `/app/data`.
-- Voice I/O (Whisper/Piper) is optional and not required for headless container startup.
+
+- Persistent data (`sessions.json`, `pi_sessions/`, `uploads/`, `memory.json`, `settings.json`) is stored under `/app/data`.
+
+---
+
+## API Overview
+
+- `GET /health` — Backend and Pi runtime readiness
+- `GET /sessions`, `POST /sessions`, `POST /sessions/{id}/resume`, `DELETE /sessions/{id}` — Persistent session lifecycle
+- `POST /api/agent/run`, `POST /api/agent/abort`, `POST /api/agent/approve` — SSE agent execution, abort, and tool approval
+- `POST /api/attachments/upload`, `GET /api/attachments/{session_id}/{attachment_id}` — Validated attachment upload & retrieval
+- `GET /api/memory`, `GET /api/memory/search`, `GET /api/memory/stats`, `POST /api/memory`, `DELETE /api/memory/{id}` — Memory CRUD
+- `GET/PATCH /settings/app`, `GET/PUT /settings/pi/agents` — Application & Pi agent settings
+- `GET /browser/status`, `POST /browser/start`, `POST /browser/stop`, `WS /ws/browser` — BrowserMonitor lifecycle & JPEG streaming
+
+---
+
+## Voice Integration Status
+
+- Local standalone voice gateway (`python -m zyrax.voice.gateway --no-pi`) is available for local `Microphone -> Whisper STT -> Piper TTS` testing.
+- Frontend-to-containerized Voice WebSocket integration is **deferred** to a future phase.
+
+---
+
+## Security & Configuration Notes
+
+- Never commit `.env`, `.pi/auth.json`, `data/memory.json`, `data/sessions.json`, `data/pi_sessions/`, or `data/uploads/`.
+- Attachment uploads enforce 10 MB per-file and 25 MB per-request streaming limits, magic-byte/UTF-8 validation, strict text extension allowlists, and atomic no-overwrite finalization.
+
+---
+
+## Known Limitations
+
+- Independent `zyrax-frontend`, `zyrax-voice`, and `zyrax-browser` Docker images are not yet implemented (only `zyrax-backend:1.0.0` is built).
+- Browser integration (`BrowserMonitor` + Playwright MCP) assumes a local Chromium/CDP `:9222` instance.
+- Encrypted or image-only PDFs without extractable text return HTTP `422`.
+
+---
+
+## Testing
+
+```powershell
+$env:PYTHONPATH = "D:\zyrax\src"
+.\zyrax_env\Scripts\python.exe -m pytest tests/test_attachments_upload.py tests/test_attachments_forwarding.py -v
+```
+
+Frontend production build:
+```powershell
+cd frontend
+..\node_modules\.bin\vite.cmd build
+```
