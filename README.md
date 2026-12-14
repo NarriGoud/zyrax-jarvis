@@ -136,3 +136,28 @@ Note: Thinking events were not verified because the configured Gemini model did 
 `node_modules/`, `.pi/auth.json`, `.pi/sessions/`, `logs/`, `zyrax_env/`, and
 `assets/*` are git-ignored. Only source, `package.json`, `.pi/{settings.json,SYSTEM.md,mcp.json}`,
 and `requirements.txt` are committed.
+
+
+## Docker & Sandbox Deployment (JEE)
+
+### Build Image
+```bash
+docker build -t zyrax:v1 .
+```
+
+### Run Container
+```bash
+docker run -d --name zyrax \
+  -p 8787:8787 \
+  -e GEMINI_API_KEY="your-key" \
+  -v zyrax_data:/app/data \
+  zyrax:v1
+```
+
+### Verify Readiness
+```bash
+curl -f http://127.0.0.1:8787/health
+```
+- UI is served at `http://127.0.0.1:8787/`.
+- Persistent data (`sessions.json`, `pi_sessions/`, `uploads/`, `memory.json`, `settings.json`) is stored in `/app/data`.
+- Voice I/O (Whisper/Piper) is optional and not required for headless container startup.

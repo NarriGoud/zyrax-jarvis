@@ -56,6 +56,7 @@ import { ContextMemoryView } from './components/views/ContextMemoryView.jsx';
 import { SystemTelemetryView } from './components/views/SystemTelemetryView.jsx';
 import { SettingsModal } from './components/modals/SettingsModal.jsx';
 import { usePiAgentRuntime } from './hooks/usePiAgentRuntime.js';
+import { API_BASE_URL, WS_BASE_URL } from './config/runtime.js';
 
 export default function App() {
   const [prompt, setPrompt] = useState('');
@@ -286,7 +287,7 @@ export default function App() {
 
   const refreshPiAgents = async () => {
     try {
-      const res = await fetch('http://127.0.0.1:8787/settings/pi/agents');
+      const res = await fetch(`${API_BASE_URL}/settings/pi/agents`);
       if (!res.ok) return;
       const data = await res.json();
       if (Array.isArray(data.agents)) {
@@ -521,7 +522,7 @@ export default function App() {
     const connect = () => {
       if (cancelled) return;
       try {
-        ws = new WebSocket('ws://127.0.0.1:8787/ws/browser');
+        ws = new WebSocket(`${WS_BASE_URL}/ws/browser`);
         ws.binaryType = 'blob';
         ws.onmessage = (event) => {
           if (cancelled) return;
@@ -559,7 +560,7 @@ export default function App() {
       }
     };
 
-    fetch('http://127.0.0.1:8787/browser/start', { method: 'POST' })
+    fetch(`${API_BASE_URL}/browser/start`, { method: 'POST' })
       .then((res) => {
         if (!cancelled && res.ok) {
           connect();
@@ -781,7 +782,7 @@ export default function App() {
       formData.append('session_id', targetSessionId);
       fileAttachments.forEach((a) => formData.append('files', a.file, a.name || a.label));
       try {
-        const uploadRes = await fetch('http://127.0.0.1:8787/api/attachments/upload', {
+        const uploadRes = await fetch(`${API_BASE_URL}/api/attachments/upload`, {
           method: 'POST',
           body: formData
         });
@@ -1556,7 +1557,7 @@ export default function App() {
                                 att.kind === 'image' ? (
                                   <img
                                     key={att.id}
-                                    src={`http://127.0.0.1:8787/api/attachments/${encodeURIComponent(activeSession.id)}/${encodeURIComponent(att.id)}`}
+                                    src={`${API_BASE_URL}/api/attachments/${encodeURIComponent(activeSession.id)}/${encodeURIComponent(att.id)}`}
                                     alt={att.name}
                                     className="w-20 h-20 object-cover rounded-lg border border-white/10"
                                   />

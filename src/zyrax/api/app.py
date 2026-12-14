@@ -13,6 +13,7 @@ from contextlib import asynccontextmanager
 
 from fastapi import FastAPI
 from fastapi.middleware.cors import CORSMiddleware
+from fastapi.staticfiles import StaticFiles
 from loguru import logger
 
 from zyrax.core.coordinator import Coordinator
@@ -108,6 +109,12 @@ def create_app() -> FastAPI:
     application.include_router(memory.router)
     application.include_router(browser.router)
     application.include_router(attachments.router)
+
+    dist_dir = os.path.abspath(
+        os.path.join(os.path.dirname(__file__), "..", "..", "..", "frontend", "dist")
+    )
+    if os.path.isdir(dist_dir):
+        application.mount("/", StaticFiles(directory=dist_dir, html=True), name="frontend")
 
     return application
 

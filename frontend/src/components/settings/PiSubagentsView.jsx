@@ -1,4 +1,5 @@
 import React, { useState, useEffect } from 'react';
+import { API_BASE_URL } from '../../config/runtime.js';
 import { Copy, Plus } from 'lucide-react';
 import { SettingsToggle } from '../shared/SettingsToggle.jsx';
 
@@ -48,7 +49,7 @@ export function PiSubagentsView({ darkMode = true }) {
   const [note, setNote] = useState('');
 
   useEffect(() => {
-    fetch('http://127.0.0.1:8787/settings/pi/subagents')
+    fetch(`${API_BASE_URL}/settings/pi/subagents`)
       .then((r) => (r.ok ? r.json() : null))
       .then((data) => {
         if (data?.note) setNote(data.note);

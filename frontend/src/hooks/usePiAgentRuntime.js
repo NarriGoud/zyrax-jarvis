@@ -1,10 +1,11 @@
 import { useRef, useCallback } from 'react';
+import { API_BASE_URL } from '../config/runtime.js';
 
 /**
  * Pi Coding Agent Runtime Streaming Client
  * Connects the React UI to the ZYRAX FastAPI gateway (http://127.0.0.1:8787).
  */
-export function usePiAgentRuntime({ baseUrl = 'http://127.0.0.1:8787' } = {}) {
+export function usePiAgentRuntime({ baseUrl = API_BASE_URL } = {}) {
   const abortRef = useRef(null);
 
   const checkHealth = useCallback(async () => {

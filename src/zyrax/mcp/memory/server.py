@@ -14,9 +14,14 @@ Storage: flat JSON file at .memory_mcp/jarvis_memory.json
 
 import json
 import logging
-import msvcrt
 import os
+import sys
 import tempfile
+
+if sys.platform == "win32":
+    import msvcrt
+else:
+    import fcntl
 import time
 import uuid
 from contextlib import contextmanager
@@ -44,8 +49,11 @@ def _memory_file_lock(timeout: float = 10.0):
     try:
         while True:
             try:
-                fh.seek(0)
-                msvcrt.locking(fh.fileno(), msvcrt.LK_NBLCK, 1)
+                if sys.platform == "win32":
+                    fh.seek(0)
+                    msvcrt.locking(fh.fileno(), msvcrt.LK_NBLCK, 1)
+                else:
+                    fcntl.flock(fh.fileno(), fcntl.LOCK_EX | fcntl.LOCK_NB)
                 break
             except OSError:
                 if time.monotonic() >= deadline:
@@ -54,8 +62,11 @@ def _memory_file_lock(timeout: float = 10.0):
         yield
     finally:
         try:
-            fh.seek(0)
-            msvcrt.locking(fh.fileno(), msvcrt.LK_UNLCK, 1)
+            if sys.platform == "win32":
+                fh.seek(0)
+                msvcrt.locking(fh.fileno(), msvcrt.LK_UNLCK, 1)
+            else:
+                fcntl.flock(fh.fileno(), fcntl.LOCK_UN)
         except OSError:
             pass
         fh.close()

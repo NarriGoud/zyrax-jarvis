@@ -3,25 +3,27 @@
   "mcpServers": {
     "zyrax-verify": {
       "type": "stdio",
-      "command": "D:\\zyrax\\zyrax_env\\Scripts\\python.exe",
-      "args": ["D:\\zyrax\\tests\\integration\\mcp_echo_server.py"],
+      "command": "python",
+      "args": ["tests/integration/mcp_echo_server.py"],
       "exposure": "direct",
       "description": "Minimal echo MCP server for Pi integration verification"
     },
     "memory": {
       "type": "stdio",
-      "command": "D:\\zyrax\\zyrax_env\\Scripts\\python.exe",
-      "args": ["D:\\zyrax\\src\\zyrax\\mcp\\memory\\server.py"],
+      "command": "python",
+      "args": ["src/zyrax/mcp/memory/server.py"],
       "env": {
-        "ZYRAX_MEMORY_FILE": "D:\\zyrax\\data\\memory.json"
+        "ZYRAX_MEMORY_FILE": "data/memory.json"
       },
       "exposure": "direct",
       "description": "ZYRAX long-term memory MCP server (save, search, list recent)"
     },
     "playwright": {
       "type": "stdio",
-      "command": "C:\\Users\\Narendra\\AppData\\Local\\npm-cache\\_npx\\9833c18b2d85bc59\\node_modules\\.bin\\playwright-mcp.cmd",
+      "command": "npx",
       "args": [
+        "-y",
+        "@playwright/mcp@0.0.86",
         "--cdp-endpoint",
         "http://127.0.0.1:9222"
       ],

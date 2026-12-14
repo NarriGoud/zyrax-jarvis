@@ -56,3 +56,5 @@ data/memory.json
 
 # Keep application settings
 !/data/settings.json
+
+.playwright-mcp/*

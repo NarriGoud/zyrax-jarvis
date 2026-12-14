@@ -1,7 +1,9 @@
 import React, { useEffect, useState } from 'react';
 import { Bot, Check, Loader2, RefreshCw } from 'lucide-react';
 
-const API_BASE = 'http://127.0.0.1:8787';
+import { API_BASE_URL } from '../../config/runtime.js';
+
+const API_BASE = API_BASE_URL;
 
 export function PiAgentsView({ darkMode = true }) {
   const [agents, setAgents] = useState([]);
