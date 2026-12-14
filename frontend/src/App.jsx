@@ -40,6 +40,7 @@ import { JarvisVoiceOrb } from './components/voice/JarvisVoiceOrb.jsx';
 import { ActiveVoicePipelineBar } from './components/voice/ActiveVoicePipelineBar.jsx';
 import {
   Composer,
+  ComposerAgentSelector,
   ComposerApprovalSelector,
   ComposerAttach,
   ComposerAttachments,
@@ -279,6 +280,54 @@ export default function App() {
   const isNearBottomRef = useRef(true);
   const lastScrollTopRef = useRef(0);
   const [showScrollToBottom, setShowScrollToBottom] = useState(false);
+
+  const [piAgents, setPiAgents] = useState([]);
+
+  const refreshPiAgents = async () => {
+    try {
+      const res = await fetch('http://127.0.0.1:8787/settings/pi/agents');
+      if (!res.ok) return;
+      const data = await res.json();
+      if (Array.isArray(data.agents)) {
+        setPiAgents(data.agents);
+      }
+    } catch {
+      // Ignore transient network errors
+    }
+  };
+
+  useEffect(() => {
+    refreshPiAgents();
+  }, [settingsOpen]);
+
+  const handleSelectAgent = (agentId) => {
+    if (!activeSession) return;
+    const targetId = activeSession.id;
+    setSessions((prev) =>
+      prev.map((s) => (s.id === targetId ? { ...s, agentId: agentId || '' } : s))
+    );
+    if (!agentId) return;
+    const ag = piAgents.find((a) => a.id === agentId);
+    if (!ag) return;
+    if (ag.model) {
+      const matched = availableModels.find(
+        (m) => m.id === ag.model && (!ag.provider || m.provider === ag.provider)
+      );
+      if (matched) {
+        setSelectedModel(matched);
+      } else {
+        setSelectedModel({
+          id: ag.model,
+          provider: ag.provider || selectedModel?.provider || '',
+          name: ag.model,
+          icon: selectedModel?.icon || Sparkles
+        });
+      }
+    }
+    if (ag.thinkingLevel) {
+      setSelectedEffort(ag.thinkingLevel);
+    }
+  };
 
   const activeSession = sessions.find((s) => s.id === activeSessionId) || sessions[0];
   const availableModels = piModels.length > 0 ? piModels : [selectedModel];
@@ -794,6 +843,7 @@ export default function App() {
       sessionId: targetSessionId,
       prompt: promptText,
       attachments: attachmentIds,
+      agentId: activeSession?.agentId || null,
       model: selectedModel,
       effort: selectedEffort,
       approvalMode,
@@ -1432,18 +1482,24 @@ export default function App() {
                 darkMode={darkMode}
                 sendWithEnter={sendWithEnter}
                 availableModels={availableModels}
+                agents={piAgents}
+                selectedAgentId={activeSession?.agentId || ''}
+                onSelectAgent={handleSelectAgent}
+                prompt={prompt}
+                setPrompt={setPrompt}
               >
                 <ComposerAttachments />
                 <ComposerInput aria-label="Prompt" placeholder="Optional: Type a command, @mention a file, or /slash...">
                   <ComposerTriggerMenu />
                 </ComposerInput>
-                <div className="px-2.5 pb-2.5 flex items-center justify-between gap-1.5">
-                  <div className="flex items-center gap-1.5 min-w-0">
-                    <ComposerAttach />
-                    <ComposerModelSelector />
-                    <ComposerApprovalSelector />
-                  </div>
-                  <div className="flex items-center gap-1.5 shrink-0">
+                <div className="px-2 sm:px-2.5 pb-2.5 flex flex-wrap sm:flex-nowrap items-center justify-between gap-1.5">
+                    <div className="flex flex-wrap items-center gap-1 sm:gap-1.5 min-w-0 flex-1">
+                      <ComposerAttach />
+                      <ComposerAgentSelector />
+                      <ComposerModelSelector />
+                      <ComposerApprovalSelector />
+                    </div>
+                    <div className="flex items-center gap-1.5 shrink-0 ml-auto">
                     <ComposerMic />
                     <ComposerSubmit />
                     <ComposerStop />
@@ -1675,6 +1731,9 @@ export default function App() {
                   darkMode={darkMode}
                   sendWithEnter={sendWithEnter}
                   availableModels={availableModels}
+                  agents={piAgents}
+                  selectedAgentId={activeSession?.agentId || ''}
+                  onSelectAgent={handleSelectAgent}
                   prompt={prompt}
                   setPrompt={setPrompt}
                 >
@@ -1682,13 +1741,14 @@ export default function App() {
                   <ComposerInput aria-label="Prompt" placeholder="Optional: Type a command, @mention a file, or /slash...">
                     <ComposerTriggerMenu />
                   </ComposerInput>
-                  <div className="px-2.5 pb-2.5 flex items-center justify-between gap-1.5">
-                    <div className="flex items-center gap-1.5 min-w-0">
+                  <div className="px-2 sm:px-2.5 pb-2.5 flex flex-wrap sm:flex-nowrap items-center justify-between gap-1.5">
+                    <div className="flex flex-wrap items-center gap-1 sm:gap-1.5 min-w-0 flex-1">
                       <ComposerAttach />
+                      <ComposerAgentSelector />
                       <ComposerModelSelector />
                       <ComposerApprovalSelector />
                     </div>
-                    <div className="flex items-center gap-1.5 shrink-0">
+                    <div className="flex items-center gap-1.5 shrink-0 ml-auto">
                       <ComposerMic />
                       <ComposerSubmit />
                       <ComposerStop />

@@ -27,6 +27,7 @@ import { PiSkillsView } from '../settings/PiSkillsView.jsx';
 import { PiPluginsView } from '../settings/PiPluginsView.jsx';
 import { PiMcpView } from '../settings/PiMcpView.jsx';
 import { PiSubagentsView } from '../settings/PiSubagentsView.jsx';
+import { PiAgentsView } from '../settings/PiAgentsView.jsx';
 
 export function SettingsModal({
   isOpen,
@@ -296,24 +297,7 @@ export function SettingsModal({
         return <PiModelsProvidersView darkMode={true} mode="models" />;
 
       case 'agents':
-        return (
-          <div className="space-y-2.5">
-            {agents.map((ag) => (
-              <button
-                key={ag.id}
-                type="button"
-                onClick={() => setActiveAgentId(ag.id)}
-                className={`w-full p-4 rounded-xl border text-left transition-colors ${ag.id === activeAgentId ? 'bg-[#222228] border-[#5b9cf6]' : 'bg-[#18181c] border-[#28282e]'}`}
-              >
-                <div className="flex items-center justify-between">
-                  <span className="text-sm font-semibold text-white">{ag.name}</span>
-                  {ag.id === activeAgentId && <span className="text-xs font-medium text-[#5b9cf6]">Active</span>}
-                </div>
-                <p className="text-xs text-zinc-400 mt-1">{ag.description}</p>
-              </button>
-            ))}
-          </div>
-        );
+        return <PiAgentsView darkMode={true} />;
 
       case 'skills':
         return (

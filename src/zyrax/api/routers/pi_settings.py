@@ -235,15 +235,119 @@ def get_pi_mcp(coordinator: Coordinator = Depends(get_coordinator)) -> dict:
     }
 
 
+def _agent_specs(coordinator: Coordinator) -> List[Dict[str, Any]]:
+    project_pi = _pi_dir(coordinator)
+    global_pi = os.path.join(os.path.expanduser("~"), ".pi", "agent")
+    specs = [
+        {
+            "id": "project",
+            "name": "Project Agent (ZYRAX)",
+            "scope": "project",
+            "description": "Project-scoped Pi agent configuration (.pi/SYSTEM.md & .pi/settings.json)",
+            "dir": project_pi,
+            "display_path": ".pi/SYSTEM.md",
+        },
+        {
+            "id": "global",
+            "name": "Global Default Agent",
+            "scope": "global",
+            "description": "Global Pi agent configuration (~/.pi/agent/SYSTEM.md & settings.json)",
+            "dir": global_pi,
+            "display_path": "~/.pi/agent/SYSTEM.md",
+        },
+    ]
+    out: List[Dict[str, Any]] = []
+    for sp in specs:
+        sys_path = os.path.join(sp["dir"], "SYSTEM.md")
+        cfg_path = os.path.join(sp["dir"], "settings.json")
+        system_prompt = ""
+        if os.path.isfile(sys_path):
+            try:
+                with open(sys_path, "r", encoding="utf-8") as fh:
+                    system_prompt = fh.read()
+            except OSError:
+                system_prompt = ""
+        cfg = _read_json(cfg_path)
+        out.append(
+            {
+                "id": sp["id"],
+                "name": sp["name"],
+                "scope": sp["scope"],
+                "description": sp["description"],
+                "provider": cfg.get("defaultProvider") or "",
+                "model": cfg.get("defaultModel") or "",
+                "thinkingLevel": cfg.get("defaultThinkingLevel") or "",
+                "systemPrompt": system_prompt,
+                "configPath": sp["display_path"],
+            }
+        )
+    return out
+
+
+class UpdatePiAgentRequest(BaseModel):
+    systemPrompt: Optional[str] = None
+    provider: Optional[str] = None
+    model: Optional[str] = None
+    thinkingLevel: Optional[str] = None
+
+
 @router.get("/agents")
 def get_pi_agents(coordinator: Coordinator = Depends(get_coordinator)) -> dict:
-    """Return Pi agent runtime status (Pi is the sole agent runtime)."""
+    """Return Pi agent configurations and runtime status."""
     sessions = coordinator.list_sessions()
     return {
         "runtime": "pi-coding-agent",
         "active_sessions": sessions,
-        "read_only": True,
+        "agents": _agent_specs(coordinator),
     }
+
+
+@router.put("/agents/{agent_id}")
+def update_pi_agent(
+    agent_id: str,
+    body: UpdatePiAgentRequest,
+    coordinator: Coordinator = Depends(get_coordinator),
+) -> dict:
+    """Persist edits to a Pi agent's SYSTEM.md and settings.json."""
+    if agent_id not in {"project", "global"}:
+        raise HTTPException(status_code=404, detail=f"Agent '{agent_id}' not found")
+
+    target_dir = (
+        _pi_dir(coordinator)
+        if agent_id == "project"
+        else os.path.join(os.path.expanduser("~"), ".pi", "agent")
+    )
+    os.makedirs(target_dir, exist_ok=True)
+
+    if body.systemPrompt is not None:
+        sys_path = os.path.join(target_dir, "SYSTEM.md")
+        with open(sys_path, "w", encoding="utf-8", newline="\n") as fh:
+            fh.write(body.systemPrompt)
+
+    if any(v is not None for v in (body.provider, body.model, body.thinkingLevel)):
+        cfg_path = os.path.join(target_dir, "settings.json")
+        cfg = _read_json(cfg_path)
+        if body.provider is not None:
+            if body.provider.strip():
+                cfg["defaultProvider"] = body.provider.strip()
+            else:
+                cfg.pop("defaultProvider", None)
+        if body.model is not None:
+            if body.model.strip():
+                cfg["defaultModel"] = body.model.strip()
+            else:
+                cfg.pop("defaultModel", None)
+        if body.thinkingLevel is not None:
+            if body.thinkingLevel.strip():
+                cfg["defaultThinkingLevel"] = body.thinkingLevel.strip()
+            else:
+                cfg.pop("defaultThinkingLevel", None)
+        with open(cfg_path, "w", encoding="utf-8") as fh:
+            json.dump(cfg, fh, indent=2)
+            fh.write("\n")
+
+    updated = next(a for a in _agent_specs(coordinator) if a["id"] == agent_id)
+    return {"agent": updated}
 
 
 @router.get("/skills")

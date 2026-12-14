@@ -12,6 +12,7 @@ from pydantic import BaseModel, Field
 
 from zyrax.api.dependencies import get_coordinator
 from zyrax.api.routers.attachments import resolve_session_attachments
+from zyrax.api.routers.pi_settings import _agent_specs
 from zyrax.core.coordinator import Coordinator
 from zyrax.core.pi_client import PiRpcError
 from zyrax.core.session import SessionBusyError
@@ -23,6 +24,7 @@ class AgentRunRequest(BaseModel):
     sessionId: str
     prompt: str
     attachments: List[str] = Field(default_factory=list)
+    agentId: Optional[str] = None
     model: Optional[str] = None
     effort: Optional[str] = None
     approvalMode: Optional[str] = None
@@ -135,6 +137,16 @@ async def run_agent(
             detail=f"Session '{body.sessionId}' is already executing",
         )
 
+    resolved_agent: Optional[Dict[str, Any]] = None
+    if body.agentId:
+        agents = _agent_specs(coordinator)
+        resolved_agent = next((a for a in agents if a["id"] == body.agentId), None)
+        if resolved_agent is None:
+            raise HTTPException(
+                status_code=status.HTTP_404_NOT_FOUND,
+                detail=f"Unknown agent '{body.agentId}'",
+            )
+
     images, text_blocks = resolve_session_attachments(
         coordinator, body.sessionId, body.attachments
     )
@@ -155,6 +167,14 @@ async def run_agent(
 
     async def _run_in_thread() -> None:
         try:
+            if resolved_agent is not None:
+                ag_provider = (resolved_agent.get("provider") or "").strip()
+                ag_model = (resolved_agent.get("model") or "").strip()
+                ag_thinking = (resolved_agent.get("thinkingLevel") or "").strip()
+                if ag_provider and ag_model:
+                    await asyncio.to_thread(session.client.set_model, ag_provider, ag_model)
+                if ag_thinking:
+                    await asyncio.to_thread(session.client.set_thinking_level, ag_thinking)
             await asyncio.to_thread(
                 session.submit_request,
                 effective_prompt,

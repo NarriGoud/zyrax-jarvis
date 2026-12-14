@@ -179,6 +179,7 @@ export function usePiAgentRuntime({ baseUrl = 'http://127.0.0.1:8787' } = {}) {
       sessionId,
       prompt,
       attachments = [],
+      agentId = null,
       model,
       effort,
       approvalMode,
@@ -202,6 +203,7 @@ export function usePiAgentRuntime({ baseUrl = 'http://127.0.0.1:8787' } = {}) {
             sessionId,
             prompt,
             attachments: attachments.map((a) => (typeof a === 'string' ? a : a?.id || a?.label)).filter(Boolean),
+            agentId: agentId || undefined,
             model: model?.id,
             effort,
             approvalMode

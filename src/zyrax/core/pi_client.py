@@ -490,6 +490,11 @@ class PiRpcClient:
             "set_model", {"provider": provider, "modelId": model_id}, timeout=timeout
         )
 
+    def set_thinking_level(self, level: str, timeout: float = 15.0) -> Dict[str, Any]:
+        return self.send_command(
+            "set_thinking_level", {"level": level}, timeout=timeout
+        )
+
     def new_session(self, timeout: float = 15.0) -> Dict[str, Any]:
         return self.send_command("new_session", timeout=timeout)
 

@@ -2,6 +2,7 @@ import React, { useState, useEffect, useRef, createContext, useContext } from 'r
 import {
   ArrowUp,
   AtSign,
+  Bot,
   Check,
   ChevronDown,
   Command,
@@ -11,6 +12,7 @@ import {
   Mic,
   Plus,
   Shield,
+  Sparkles,
   Square,
   X
 } from 'lucide-react';
@@ -57,6 +59,9 @@ export function Composer({
   darkMode = true,
   sendWithEnter = true,
   availableModels = MODEL_OPTIONS,
+  agents = [],
+  selectedAgentId = '',
+  onSelectAgent,
   prompt: controlledPrompt,
   setPrompt: setControlledPrompt,
   'aria-label': ariaLabel = 'Message'
@@ -257,7 +262,10 @@ export function Composer({
         setApprovalMode,
         darkMode,
         sendWithEnter,
-        availableModels
+        availableModels,
+        agents,
+        selectedAgentId,
+        onSelectAgent
       }}
     >
       <div
@@ -560,7 +568,7 @@ export function ComposerModelSelector() {
   const [open, setOpen] = useState(false);
   const [modelSearch, setModelSearch] = useState('');
   const containerRef = useRef(null);
-  const ModelIcon = model.icon;
+  const ModelIcon = model?.icon || Sparkles;
 
   useEffect(() => {
     if (!open) return;
@@ -621,7 +629,7 @@ export function ComposerModelSelector() {
               {filteredModels
                 .filter((m) => m.provider === providerName)
                 .map((m) => {
-                  const Icon = m.icon;
+                  const Icon = m?.icon || Sparkles;
                   const active = m.id === model.id;
                   return (
                     <button
@@ -853,5 +861,90 @@ export function ComposerStop() {
     >
       <Square className="w-3.5 h-3.5 fill-current" />
     </button>
+  );
+}
+
+
+export function ComposerAgentSelector() {
+  const { agents = [], selectedAgentId = '', onSelectAgent, darkMode } = useContext(ComposerContext);
+  const [open, setOpen] = useState(false);
+  const ref = useRef(null);
+
+  useEffect(() => {
+    if (!open) return;
+    const onOutside = (e) => {
+      if (ref.current && !ref.current.contains(e.target)) setOpen(false);
+    };
+    document.addEventListener('mousedown', onOutside);
+    return () => document.removeEventListener('mousedown', onOutside);
+  }, [open]);
+
+  if (!agents || agents.length === 0) return null;
+  const activeAgent = agents.find((a) => a.id === selectedAgentId) || null;
+
+  return (
+    <div ref={ref} className="relative">
+      <button
+        type="button"
+        onClick={() => setOpen((o) => !o)}
+        className={`inline-flex items-center gap-1.5 px-2.5 py-1 rounded-lg text-xs font-medium transition-colors ${
+          darkMode ? 'text-zinc-300 hover:bg-[#232327]' : 'text-zinc-700 hover:bg-zinc-100'
+        }`}
+        title="Select Pi Agent"
+      >
+        <Bot className="w-3.5 h-3.5 text-[#5b9cf6]" />
+        <span className="max-w-[110px] truncate">{activeAgent ? activeAgent.name : 'Default Agent'}</span>
+        <ChevronDown className="w-3 h-3 text-zinc-500" />
+      </button>
+
+      {open && (
+        <div
+          className={`absolute left-0 bottom-full mb-2 w-60 rounded-xl border p-1 shadow-xl z-40 ${
+            darkMode ? 'bg-[#1f1f24] border-[#303037]' : 'bg-white border-zinc-200'
+          }`}
+        >
+          <button
+            type="button"
+            onClick={() => {
+              onSelectAgent?.('');
+              setOpen(false);
+            }}
+            className={`w-full text-left px-2.5 py-1.5 rounded-lg text-xs flex items-center justify-between ${
+              !selectedAgentId
+                ? darkMode ? 'bg-[#2a2a32] text-white' : 'bg-zinc-100 text-zinc-900'
+                : darkMode ? 'text-zinc-300 hover:bg-[#26262d]' : 'text-zinc-700 hover:bg-zinc-50'
+            }`}
+          >
+            <span>Default Agent</span>
+            {!selectedAgentId && <Check className="w-3.5 h-3.5 text-[#5b9cf6]" />}
+          </button>
+          {agents.map((ag) => (
+            <button
+              key={ag.id}
+              type="button"
+              onClick={() => {
+                onSelectAgent?.(ag.id);
+                setOpen(false);
+              }}
+              className={`w-full text-left px-2.5 py-1.5 rounded-lg text-xs flex items-center justify-between gap-2 ${
+                selectedAgentId === ag.id
+                  ? darkMode ? 'bg-[#2a2a32] text-white' : 'bg-zinc-100 text-zinc-900'
+                  : darkMode ? 'text-zinc-300 hover:bg-[#26262d]' : 'text-zinc-700 hover:bg-zinc-50'
+              }`}
+            >
+              <div className="min-w-0">
+                <div className="truncate font-medium">{ag.name}</div>
+                {(ag.provider || ag.model) && (
+                  <div className="text-[10px] font-mono text-zinc-500 truncate">
+                    {[ag.provider, ag.model].filter(Boolean).join(' / ')}
+                  </div>
+                )}
+              </div>
+              {selectedAgentId === ag.id && <Check className="w-3.5 h-3.5 text-[#5b9cf6] shrink-0" />}
+            </button>
+          ))}
+        </div>
+      )}
+    </div>
   );
 }
