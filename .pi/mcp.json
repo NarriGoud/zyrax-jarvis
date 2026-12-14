@@ -17,6 +17,16 @@
       },
       "exposure": "direct",
       "description": "ZYRAX long-term memory MCP server (save, search, list recent)"
+    },
+    "playwright": {
+      "type": "stdio",
+      "command": "C:\\Users\\Narendra\\AppData\\Local\\npm-cache\\_npx\\9833c18b2d85bc59\\node_modules\\.bin\\playwright-mcp.cmd",
+      "args": [
+        "--cdp-endpoint",
+        "http://127.0.0.1:9222"
+      ],
+      "exposure": "direct",
+      "description": "Official Playwright MCP attached to BrowserMonitor CDP (:9222)"
     }
   }
 }

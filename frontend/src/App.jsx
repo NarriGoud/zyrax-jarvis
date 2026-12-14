@@ -2,9 +2,11 @@ import React, { useState, useEffect, useRef } from 'react';
 import {
   Activity,
   BookOpen,
+  Check,
   CheckCircle2,
   ChevronDown,
   ChevronUp,
+  Copy,
   Edit3,
   Globe,
   MessageSquare,
@@ -31,7 +33,8 @@ import {
 } from './constants/index.js';
 import { WaveformIcon } from './icons/CustomIcons.jsx';
 import { FormattedMessage, highlightSearchText } from './components/chat/FormattedMessage.jsx';
-import { LiveThoughtAccordion } from './components/chat/LiveThoughtAccordion.jsx';
+import { ToolCallCard } from './components/chat/ToolCallCard.jsx';
+import { ChainOfThoughtGroup } from './components/chat/ChainOfThoughtGroup.jsx';
 import { JarvisVoiceOrb } from './components/voice/JarvisVoiceOrb.jsx';
 import { ActiveVoicePipelineBar } from './components/voice/ActiveVoicePipelineBar.jsx';
 import {
@@ -53,6 +56,7 @@ import { SettingsModal } from './components/modals/SettingsModal.jsx';
 import { usePiAgentRuntime } from './hooks/usePiAgentRuntime.js';
 
 export default function App() {
+  const [prompt, setPrompt] = useState('');
   const [themeMode, setThemeMode] = useState('dark');
   const [systemPrefersDark, setSystemPrefersDark] = useState(true);
 
@@ -84,7 +88,10 @@ export default function App() {
   const [leftSidebarOpen, setLeftSidebarOpen] = useState(() => (typeof window !== 'undefined' ? window.innerWidth >= 1024 : true));
   const [rightPanelOpen, setRightPanelOpen] = useState(false);
   const [rightPanelTab, setRightPanelTab] = useState('browser');
+  const [browserDisplayMode, setBrowserDisplayMode] = useState('iframe');
   const [rightPanelWidth, setRightPanelWidth] = useState(680);
+  const [playwrightStreamFrame, setPlaywrightStreamFrame] = useState(null);
+  const playwrightBlobUrlRef = useRef(null);
   const isResizingRef = useRef(false);
 
   const [headerMenuOpen, setHeaderMenuOpen] = useState(false);
@@ -93,6 +100,33 @@ export default function App() {
   const [settingsTab, setSettingsTab] = useState('general');
   const [shareModalOpen, setShareModalOpen] = useState(false);
   const [copiedShare, setCopiedShare] = useState(false);
+  const [copiedMessageId, setCopiedMessageId] = useState(null);
+
+  const handleCopyResponse = async (msgId, content) => {
+    if (!content) return;
+    try {
+      await navigator.clipboard?.writeText(content);
+      setCopiedMessageId(msgId);
+      setTimeout(() => {
+        setCopiedMessageId((prev) => (prev === msgId ? null : prev));
+      }, 1500);
+    } catch {
+      // Clipboard unavailable; fail silently without crashing chat
+    }
+  };
+
+  const handleEditUserMessage = (content) => {
+    if (typeof content !== 'string') return;
+    setPrompt(content);
+    requestAnimationFrame(() => {
+      const el = document.querySelector('textarea[aria-label="Prompt"]');
+      if (el) {
+        el.focus();
+        const len = content.length;
+        el.setSelectionRange(len, len);
+      }
+    });
+  };
 
   const [sessions, setSessions] = useState(() => {
     try {
@@ -378,6 +412,82 @@ export default function App() {
   }, [getAppSettings, getPiMcp, getPiModels]);
 
   useEffect(() => {
+    if (!rightPanelOpen || rightPanelTab !== 'browser' || browserDisplayMode !== 'playwright') {
+      if (playwrightBlobUrlRef.current) {
+        URL.revokeObjectURL(playwrightBlobUrlRef.current);
+        playwrightBlobUrlRef.current = null;
+      }
+      setPlaywrightStreamFrame(null);
+      return;
+    }
+
+    let cancelled = false;
+    let ws = null;
+    let reconnectTimer = null;
+
+    const connect = () => {
+      if (cancelled) return;
+      try {
+        ws = new WebSocket('ws://127.0.0.1:8787/ws/browser');
+        ws.binaryType = 'blob';
+        ws.onmessage = (event) => {
+          if (cancelled) return;
+          if (event.data instanceof Blob) {
+            const nextUrl = URL.createObjectURL(new Blob([event.data], { type: 'image/jpeg' }));
+            if (playwrightBlobUrlRef.current) {
+              URL.revokeObjectURL(playwrightBlobUrlRef.current);
+            }
+            playwrightBlobUrlRef.current = nextUrl;
+            setPlaywrightStreamFrame(nextUrl);
+          } else if (typeof event.data === 'string') {
+            try {
+              const msg = JSON.parse(event.data);
+              if ((msg.type === 'status' || msg.type === 'navigation') && msg.url) {
+                setBrowserUrl(msg.url);
+                setBrowserInput(msg.url);
+              }
+            } catch {
+              // ignore non-JSON
+            }
+          }
+        };
+        ws.onclose = () => {
+          if (!cancelled) {
+            reconnectTimer = setTimeout(connect, 3000);
+          }
+        };
+        ws.onerror = () => {
+          ws?.close();
+        };
+      } catch {
+        if (!cancelled) {
+          reconnectTimer = setTimeout(connect, 3000);
+        }
+      }
+    };
+
+    fetch('http://127.0.0.1:8787/browser/start', { method: 'POST' })
+      .then((res) => {
+        if (!cancelled && res.ok) {
+          connect();
+        }
+      })
+      .catch(() => {
+        // Backend unavailable
+      });
+    return () => {
+      cancelled = true;
+      if (reconnectTimer) clearTimeout(reconnectTimer);
+      if (ws) ws.close();
+      if (playwrightBlobUrlRef.current) {
+        URL.revokeObjectURL(playwrightBlobUrlRef.current);
+        playwrightBlobUrlRef.current = null;
+      }
+      setPlaywrightStreamFrame(null);
+    };
+  }, [rightPanelOpen, rightPanelTab, browserDisplayMode]);
+
+  useEffect(() => {
     if (activeNav !== 'context') return;
     getMemories()
       .then((res) => {
@@ -627,7 +737,11 @@ export default function App() {
                     const existing = m.thoughts || [];
                     const last = existing[existing.length - 1] || '';
                     const updated = existing.length === 0 ? [delta] : [...existing.slice(0, -1), last + delta];
-                    return { ...m, thoughts: updated };
+                    return {
+                      ...m,
+                      thoughts: updated,
+                      thinkingStartedAt: m.thinkingStartedAt || Date.now()
+                    };
                   })
                 }
               : s
@@ -645,15 +759,21 @@ export default function App() {
                     if (m.id !== assistantMsgId) return m;
                     const list = m.toolCalls || [];
                     const idx = list.findIndex((t) => t.id === tool.id);
+                    const existing = idx >= 0 ? list[idx] : {};
+                    const now = Date.now();
                     const normalized = {
-                      id: tool.id || `tc-${Date.now()}`,
+                      id: tool.id || existing.id || `tc-${now}`,
                       type: 'tool',
-                      name: tool.name || 'tool',
-                      title: tool.name || 'tool',
-                      status: tool.status || 'running',
-                      summary: typeof tool.result === 'string' ? tool.result : tool.args ? JSON.stringify(tool.args) : ''
+                      name: tool.name || existing.name || 'tool',
+                      title: tool.name || existing.title || 'tool',
+                      status: tool.status || existing.status || 'running',
+                      args: tool.args !== undefined ? tool.args : existing.args,
+                      result: tool.result !== undefined ? tool.result : existing.result,
+                      isError: tool.isError !== undefined ? tool.isError : existing.isError,
+                      startedAt: existing.startedAt || now,
+                      endedAt: tool.status === 'completed' || tool.status === 'error' ? now : existing.endedAt
                     };
-                    const nextList = idx >= 0 ? list.map((t, i) => (i === idx ? { ...t, ...normalized } : t)) : [...list, normalized];
+                    const nextList = idx >= 0 ? list.map((t, i) => (i === idx ? normalized : t)) : [...list, normalized];
                     return { ...m, toolCalls: nextList };
                   })
                 }
@@ -686,6 +806,11 @@ export default function App() {
                       ? {
                           ...m,
                           isStreaming: false,
+                          aborted: Boolean(aborted),
+                          thoughtDuration:
+                            m.thinkingStartedAt && !m.thoughtDuration
+                              ? `${Math.max(1, Math.round((Date.now() - m.thinkingStartedAt) / 1000))} s`
+                              : m.thoughtDuration,
                           content: aborted && !m.content ? '[Aborted]' : aborted ? `${m.content}\n\n[Aborted]` : m.content
                         }
                       : m
@@ -706,6 +831,7 @@ export default function App() {
                       ? {
                           ...m,
                           isStreaming: false,
+                          hasError: true,
                           content: `${m.content ? m.content + '\n\n' : ''}**Error:** ${err?.message || 'Request failed'}`
                         }
                       : m
@@ -1267,12 +1393,7 @@ export default function App() {
                   if (isUser) {
                     return (
                       <div key={msg.id} id={`msg-${msg.id}`} className={`flex flex-col items-end ${isFocused ? 'ring-2 ring-amber-400/60 rounded-2xl p-1' : ''}`}>
-                        <div className="flex items-center gap-1.5 text-[11px] text-zinc-500 mb-1 px-1">
-                          <span>{msg.viaVoice ? 'You (Voice)' : 'You'}</span>
-                          <span>•</span>
-                          <span>{msg.timestamp}</span>
-                        </div>
-                        <div className={`max-w-[90%] sm:max-w-[82%] px-3.5 py-2.5 rounded-2xl text-[13px] sm:text-[14px] leading-relaxed ${darkMode ? 'bg-[#232328] text-white border border-[#303037]' : 'bg-zinc-900 text-white'}`}>
+                        <div className={`max-w-[90%] sm:max-w-[82%] px-3.5 py-2.5 rounded-2xl text-[13px] sm:text-[14px] leading-relaxed whitespace-pre-wrap break-words ${darkMode ? 'bg-[#232328] text-white border border-[#303037]' : 'bg-zinc-900 text-white'}`}>
                           {msg.contextPills && msg.contextPills.length > 0 && (
                             <div className="flex flex-wrap gap-1 mb-1.5">
                               {msg.contextPills.map((pill, idx) => (
@@ -1283,6 +1404,42 @@ export default function App() {
                             </div>
                           )}
                           <div>{highlightSearchText(msg.content, inChatSearchQuery, isFocused)}</div>
+                        </div>
+                        <div className="flex items-center gap-1.5 text-[11px] text-zinc-500 mt-1 px-1">
+                          <span>{msg.viaVoice ? 'You (Voice)' : 'You'}</span>
+                          <span>•</span>
+                          <span>{msg.timestamp}</span>
+                          {msg.content && (
+                            <>
+                              <button
+                                type="button"
+                                onClick={() => handleEditUserMessage(msg.content)}
+                                className={`inline-flex items-center gap-1 px-1.5 py-0.5 rounded-md transition-colors ${
+                                  darkMode ? 'text-zinc-500 hover:text-zinc-200 hover:bg-[#222227]' : 'text-zinc-400 hover:text-zinc-800 hover:bg-zinc-100'
+                                }`}
+                                title="Edit message"
+                              >
+                                <Edit3 className="w-3 h-3" />
+                              </button>
+                              <button
+                                type="button"
+                                onClick={() => handleCopyResponse(msg.id, msg.content)}
+                                className={`inline-flex items-center gap-1 px-1.5 py-0.5 rounded-md transition-colors ${
+                                  darkMode ? 'text-zinc-500 hover:text-zinc-200 hover:bg-[#222227]' : 'text-zinc-400 hover:text-zinc-800 hover:bg-zinc-100'
+                                }`}
+                                title="Copy message"
+                              >
+                              {copiedMessageId === msg.id ? (
+                                <>
+                                  <Check className="w-3 h-3 text-emerald-400" />
+                                  <span className="text-emerald-400">Copied</span>
+                                </>
+                              ) : (
+                                <Copy className="w-3 h-3" />
+                              )}
+                            </button>
+                            </>
+                          )}
                         </div>
                       </div>
                     );
@@ -1302,25 +1459,7 @@ export default function App() {
                       </div>
 
                       <div className="flex-1 min-w-0">
-                        <div className="flex items-center gap-1.5 text-[11px] text-zinc-500 mb-1.5">
-                          <span className="sm:hidden inline-flex items-center justify-center w-4 h-4 rounded bg-[#222227] text-zinc-200">
-                            <ModelIcon className="w-2.5 h-2.5" />
-                          </span>
-                          <span className="font-medium text-zinc-400">Jarvis · {selectedModel.name}</span>
-                          <span>•</span>
-                          <span>{msg.timestamp}</span>
-                        </div>
-
                         <div className={`p-3.5 sm:p-4 rounded-2xl border ${darkMode ? 'bg-[#171719] border-[#26262a]' : 'bg-white border-zinc-200 shadow-xs'}`}>
-                          <LiveThoughtAccordion
-                            thoughts={msg.thoughts}
-                            duration={msg.thoughtDuration}
-                            isStreaming={msg.isStreaming && !msg.content}
-                            defaultOpen={showThinking}
-                            darkMode={darkMode}
-                            searchQuery={inChatSearchQuery}
-                            isFocusedMatch={isFocused}
-                          />
 
                           {msg.pendingApproval && (
                             <div className="my-2.5 p-3 rounded-xl bg-amber-500/10 border border-amber-500/30 space-y-2.5">
@@ -1340,37 +1479,9 @@ export default function App() {
                             </div>
                           )}
 
-                          {msg.toolCalls && msg.toolCalls.length > 0 && (
-                            <div className="space-y-2 mb-3">
-                              {msg.toolCalls.map((tc) => (
-                                <div
-                                  key={tc.id}
-                                  className={`w-full p-2.5 rounded-xl border flex items-center justify-between gap-2.5 text-left transition-colors ${
-                                    darkMode ? 'bg-[#121214] border-[#26262c] hover:border-[#383842]' : 'bg-zinc-50 border-zinc-200 hover:border-zinc-300'
-                                  }`}
-                                >
-                                  <div className="flex items-center gap-2.5 min-w-0">
-                                    <div className={`w-7 h-7 rounded-lg flex items-center justify-center shrink-0 ${tc.type === 'terminal' ? 'bg-amber-500/15 text-amber-400' : 'bg-sky-500/15 text-sky-400'}`}>
-                                      {tc.type === 'terminal' ? <TerminalIcon className="w-3.5 h-3.5" /> : <Globe className="w-3.5 h-3.5" />}
-                                    </div>
-                                    <div className="min-w-0">
-                                      <div className="flex items-center gap-1.5 text-xs font-mono truncate">
-                                        <span className="text-[#5b9cf6]">{tc.name}</span>
-                                        <span className="text-zinc-400 truncate">{tc.title}</span>
-                                      </div>
-                                      <div className="text-[11px] text-zinc-500 truncate mt-0.5">{highlightSearchText(tc.summary, inChatSearchQuery, isFocused)}</div>
-                                    </div>
-                                  </div>
-                                  <div className="flex items-center gap-1.5 shrink-0 text-[11px] font-mono text-zinc-500">
-                                    <span>{tc.duration}</span>
-                                    <CheckCircle2 className="w-3.5 h-3.5 text-emerald-400" />
-                                  </div>
-                                </div>
-                              ))}
-                            </div>
-                          )}
+                          <ChainOfThoughtGroup msg={msg} darkMode={darkMode} />
 
-                          <FormattedMessage content={msg.content} darkMode={darkMode} searchQuery={inChatSearchQuery} isFocusedMatch={isFocused} />
+                          <FormattedMessage content={msg.content} streaming={msg.isStreaming} darkMode={darkMode} searchQuery={inChatSearchQuery} isFocusedMatch={isFocused} />
 
                           {msg.isStreaming && msg.content && <span className="inline-block w-1.5 h-4 bg-[#5b9cf6] ml-1 animate-pulse align-middle" />}
 
@@ -1381,6 +1492,33 @@ export default function App() {
                               </span>
                               <span>{msg.costBreakdown.totalCost}</span>
                             </div>
+                          )}
+                        </div>
+                        <div className="flex items-center gap-1.5 text-[11px] text-zinc-500 mt-1.5">
+                          <span className="sm:hidden inline-flex items-center justify-center w-4 h-4 rounded bg-[#222227] text-zinc-200">
+                            <ModelIcon className="w-2.5 h-2.5" />
+                          </span>
+                          <span className="font-medium text-zinc-400">Jarvis · {selectedModel.name}</span>
+                          <span>•</span>
+                          <span>{msg.timestamp}</span>
+                          {!msg.isStreaming && msg.content && (
+                            <button
+                              type="button"
+                              onClick={() => handleCopyResponse(msg.id, msg.content)}
+                              className={`ml-auto inline-flex items-center gap-1 px-1.5 py-0.5 rounded-md transition-colors ${
+                                darkMode ? 'text-zinc-500 hover:text-zinc-200 hover:bg-[#222227]' : 'text-zinc-400 hover:text-zinc-800 hover:bg-zinc-100'
+                              }`}
+                              title="Copy response"
+                            >
+                              {copiedMessageId === msg.id ? (
+                                <>
+                                  <Check className="w-3 h-3 text-emerald-400" />
+                                  <span className="text-emerald-400">Copied</span>
+                                </>
+                              ) : (
+                                <Copy className="w-3 h-3" />
+                              )}
+                            </button>
                           )}
                         </div>
                       </div>
@@ -1426,6 +1564,8 @@ export default function App() {
                   darkMode={darkMode}
                   sendWithEnter={sendWithEnter}
                   availableModels={availableModels}
+                  prompt={prompt}
+                  setPrompt={setPrompt}
                 >
                   <ComposerAttachments />
                   <ComposerInput aria-label="Prompt" placeholder="Optional: Type a command, @mention a file, or /slash...">
@@ -1455,6 +1595,8 @@ export default function App() {
         onClose={() => setRightPanelOpen(false)}
         rightPanelTab={rightPanelTab}
         setRightPanelTab={setRightPanelTab}
+        browserDisplayMode={browserDisplayMode}
+        setBrowserDisplayMode={setBrowserDisplayMode}
         rightPanelWidth={rightPanelWidth}
         onStartResize={() => {
           isResizingRef.current = true;
@@ -1463,6 +1605,7 @@ export default function App() {
         setBrowserUrl={setBrowserUrl}
         browserInput={browserInput}
         setBrowserInput={setBrowserInput}
+        playwrightStreamFrame={playwrightStreamFrame}
         terminalLogs={terminalLogs}
         terminalCmd={terminalCmd}
         setTerminalCmd={setTerminalCmd}

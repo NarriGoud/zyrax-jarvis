@@ -39,9 +39,13 @@ export function Composer({
   darkMode = true,
   sendWithEnter = true,
   availableModels = MODEL_OPTIONS,
+  prompt: controlledPrompt,
+  setPrompt: setControlledPrompt,
   'aria-label': ariaLabel = 'Message'
 }) {
-  const [prompt, setPrompt] = useState('');
+  const [internalPrompt, setInternalPrompt] = useState('');
+  const prompt = controlledPrompt !== undefined ? controlledPrompt : internalPrompt;
+  const setPrompt = setControlledPrompt || setInternalPrompt;
   const [attachments, setAttachments] = useState(initialAttachments);
   const [isSubmitting, setIsSubmitting] = useState(false);
   const [triggerType, setTriggerType] = useState(null);
@@ -231,6 +235,16 @@ export function ComposerInput({ children, placeholder = 'Ask anything...', 'aria
     darkMode,
     sendWithEnter
   } = useContext(ComposerContext);
+
+  React.useLayoutEffect(() => {
+    const el = textareaRef?.current;
+    if (!el) return;
+    el.style.height = 'auto';
+    const maxHeight = 144;
+    const nextHeight = Math.min(el.scrollHeight, maxHeight);
+    el.style.height = `${nextHeight}px`;
+    el.style.overflowY = el.scrollHeight > maxHeight ? 'auto' : 'hidden';
+  }, [prompt, textareaRef]);
 
   const handleKeyDown = (e) => {
     if (triggerType && filteredTriggers.length > 0) {

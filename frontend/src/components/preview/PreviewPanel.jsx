@@ -6,6 +6,8 @@ export function PreviewPanel({
   onClose,
   rightPanelTab,
   setRightPanelTab,
+  browserDisplayMode: controlledDisplayMode,
+  setBrowserDisplayMode: setControlledDisplayMode,
   rightPanelWidth,
   onStartResize,
   browserUrl,
@@ -19,7 +21,9 @@ export function PreviewPanel({
   onTerminalSubmit,
   darkMode
 }) {
-  const [browserDisplayMode, setBrowserDisplayMode] = useState('iframe'); // 'iframe' | 'playwright'
+  const [localDisplayMode, setLocalDisplayMode] = useState('iframe'); // 'iframe' | 'playwright'
+  const browserDisplayMode = controlledDisplayMode ?? localDisplayMode;
+  const setBrowserDisplayMode = setControlledDisplayMode ?? setLocalDisplayMode;
   const [reloadNonce, setReloadNonce] = useState(0);
 
   if (!isOpen) return null;

@@ -16,9 +16,10 @@ from fastapi.middleware.cors import CORSMiddleware
 from loguru import logger
 
 from zyrax.core.coordinator import Coordinator
+from zyrax.browser.monitor import BrowserMonitor
 from zyrax.config.settings import AppSettingsStore
 from zyrax.observability import get_observability_worker
-from zyrax.api.routers import agent, health, memory, pi_settings, sessions, settings, system
+from zyrax.api.routers import agent, browser, health, memory, pi_settings, sessions, settings, system
 
 
 class _UvicornAccessErrorFilter(logging.Filter):
@@ -60,12 +61,15 @@ async def lifespan(app: FastAPI):
     model = os.environ.get("ZYRAX_PI_MODEL") or None
     coordinator = Coordinator(provider=provider, model=model)
     app.state.coordinator = coordinator
+    browser_monitor = BrowserMonitor(port=int(os.environ.get("ZYRAX_CDP_PORT", "9222")))
+    app.state.browser_monitor = browser_monitor
     logger.info("ZYRAX FastAPI gateway started")
 
     try:
         yield
     finally:
         logger.info("ZYRAX FastAPI gateway shutting down")
+        browser_monitor.stop_browser()
         coordinator.shutdown()
         try:
             await worker.stop()
@@ -102,6 +106,7 @@ def create_app() -> FastAPI:
     application.include_router(settings.router)
     application.include_router(pi_settings.router)
     application.include_router(memory.router)
+    application.include_router(browser.router)
 
     return application
 
