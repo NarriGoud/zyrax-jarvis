@@ -717,23 +717,51 @@ export default function App() {
     }, 28);
   };
 
-  const runAgentTurn = ({ text, attachments = [], viaVoice = false }) => {
-    if (!activeSession) return;
+  const runAgentTurn = async ({ text, attachments = [], viaVoice = false }) => {
+    if (!activeSession) return false;
     const targetSessionId = activeSession.id;
     if (activeSession.messages?.some((m) => m.isStreaming)) {
-      return;
+      return false;
     }
+
+    let uploadedMeta = [];
+    const fileAttachments = attachments.filter((a) => a.file);
+    if (fileAttachments.length > 0) {
+      const formData = new FormData();
+      formData.append('session_id', targetSessionId);
+      fileAttachments.forEach((a) => formData.append('files', a.file, a.name || a.label));
+      try {
+        const uploadRes = await fetch('http://127.0.0.1:8787/api/attachments/upload', {
+          method: 'POST',
+          body: formData
+        });
+        if (!uploadRes.ok) {
+          const errBody = await uploadRes.json().catch(() => ({}));
+          throw new Error(errBody.detail || `Upload failed (HTTP ${uploadRes.status})`);
+        }
+        const uploadJson = await uploadRes.json();
+        uploadedMeta = uploadJson.attachments || [];
+      } catch (err) {
+        if (typeof window !== 'undefined') {
+          window.alert(err?.message || 'Failed to upload attachments');
+        }
+        return false;
+      }
+    }
+
+    const attachmentIds = uploadedMeta.map((a) => a.id);
     const nowTime = new Date().toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' });
     const userMsgId = `u-${Date.now()}`;
     const assistantMsgId = `a-${Date.now() + 1}`;
-    const promptText = text || `Inspect attached context (${attachments.map((a) => a.label).join(', ')})`;
+    const promptText = text || `Inspect attached context (${attachments.map((a) => a.name || a.label).join(', ')})`;
 
     const userMsg = {
       id: userMsgId,
       role: 'user',
       viaVoice,
       timestamp: nowTime,
-      contextPills: attachments.map((a) => a.label),
+      contextPills: attachments.filter((a) => !a.file).map((a) => a.label),
+      attachments: uploadedMeta,
       content: promptText
     };
 
@@ -765,7 +793,7 @@ export default function App() {
     return sendPrompt({
       sessionId: targetSessionId,
       prompt: promptText,
-      attachments,
+      attachments: attachmentIds,
       model: selectedModel,
       effort: selectedEffort,
       approvalMode,
@@ -1449,6 +1477,24 @@ export default function App() {
                                   {pill}
                                 </span>
                               ))}
+                            </div>
+                          )}
+                          {msg.attachments && msg.attachments.length > 0 && (
+                            <div className="flex flex-wrap gap-2 mb-2">
+                              {msg.attachments.map((att) =>
+                                att.kind === 'image' ? (
+                                  <img
+                                    key={att.id}
+                                    src={`http://127.0.0.1:8787/api/attachments/${encodeURIComponent(activeSession.id)}/${encodeURIComponent(att.id)}`}
+                                    alt={att.name}
+                                    className="w-20 h-20 object-cover rounded-lg border border-white/10"
+                                  />
+                                ) : (
+                                  <span key={att.id} className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-lg text-[11px] bg-black/30 text-zinc-200 max-w-[200px]">
+                                    <span className="truncate">{att.name}</span>
+                                  </span>
+                                )
+                              )}
                             </div>
                           )}
                           <div>{highlightSearchText(msg.content, inChatSearchQuery, isFocused)}</div>

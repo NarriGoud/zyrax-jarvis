@@ -152,6 +152,7 @@ class Session:
         timeout: float = 120.0,
         streaming_behavior: Optional[str] = None,
         on_text_delta: Optional[Callable[[str], None]] = None,
+        images: Optional[List[Dict[str, Any]]] = None,
     ) -> RequestResult:
         """Submit a prompt and wait for the execution to settle."""
 
@@ -234,6 +235,7 @@ class Session:
         try:
             response = self.client.prompt(
                 message,
+                images=images,
                 streaming_behavior=streaming_behavior,
                 timeout=30.0,
             )

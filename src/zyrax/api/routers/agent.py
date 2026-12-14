@@ -11,6 +11,7 @@ from fastapi.responses import StreamingResponse
 from pydantic import BaseModel, Field
 
 from zyrax.api.dependencies import get_coordinator
+from zyrax.api.routers.attachments import resolve_session_attachments
 from zyrax.core.coordinator import Coordinator
 from zyrax.core.pi_client import PiRpcError
 from zyrax.core.session import SessionBusyError
@@ -134,6 +135,14 @@ async def run_agent(
             detail=f"Session '{body.sessionId}' is already executing",
         )
 
+    images, text_blocks = resolve_session_attachments(
+        coordinator, body.sessionId, body.attachments
+    )
+    effective_prompt = body.prompt
+    if text_blocks:
+        joined = "\n\n".join(text_blocks)
+        effective_prompt = f"{body.prompt}\n\n{joined}" if body.prompt else joined
+
     loop = asyncio.get_running_loop()
     queue: asyncio.Queue[Optional[Dict[str, Any]]] = asyncio.Queue()
 
@@ -148,8 +157,12 @@ async def run_agent(
         try:
             await asyncio.to_thread(
                 session.submit_request,
-                body.prompt,
+                effective_prompt,
                 "text",
+                120.0,
+                None,
+                None,
+                images or None,
             )
         except SessionBusyError as exc:
             loop.call_soon_threadsafe(

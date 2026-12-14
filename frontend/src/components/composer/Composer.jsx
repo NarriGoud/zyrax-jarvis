@@ -19,6 +19,24 @@ import { SettingsToggle } from '../shared/SettingsToggle.jsx';
 
 const ComposerContext = createContext(null);
 
+const MAX_FILE_BYTES = 10 * 1024 * 1024;
+const MAX_TOTAL_BYTES = 25 * 1024 * 1024;
+const _IMAGE_EXTS = new Set(['.png', '.jpg', '.jpeg', '.webp']);
+const _SUPPORTED_EXTS = new Set([
+  '.png', '.jpg', '.jpeg', '.webp', '.pdf',
+  '.txt', '.md', '.markdown', '.py', '.js', '.jsx', '.ts', '.tsx',
+  '.json', '.yaml', '.yml', '.toml', '.ini', '.cfg', '.csv', '.xml',
+  '.css', '.html', '.sql', '.sh', '.bat', '.ps1', '.c', '.cpp', '.h',
+  '.hpp', '.java', '.go', '.rs', '.php'
+]);
+const _ACCEPT_ATTR = Array.from(_SUPPORTED_EXTS).join(',');
+
+function formatBytes(bytes) {
+  if (!bytes || bytes < 1024) return `${bytes || 0} B`;
+  if (bytes < 1024 * 1024) return `${(bytes / 1024).toFixed(1)} KB`;
+  return `${(bytes / (1024 * 1024)).toFixed(1)} MB`;
+}
+
 export function Composer({
   children,
   mentions = [],
@@ -106,8 +124,68 @@ export function Composer({
     );
   };
 
+  const [attachmentError, setAttachmentError] = useState(null);
+
+  useEffect(() => {
+    return () => {
+      attachments.forEach((a) => {
+        if (a.previewUrl) URL.revokeObjectURL(a.previewUrl);
+      });
+    };
+  }, []);
+
+  const addFiles = (fileList) => {
+    const incoming = Array.from(fileList || []);
+    if (incoming.length === 0) return;
+    setAttachmentError(null);
+    setAttachments((prev) => {
+      let next = [...prev];
+      let totalBytes = next.reduce((acc, a) => acc + (a.size || 0), 0);
+      for (const f of incoming) {
+        const dotIdx = f.name.lastIndexOf('.');
+        const ext = dotIdx >= 0 ? f.name.slice(dotIdx).toLowerCase() : '';
+        if (!ext || !_SUPPORTED_EXTS.has(ext)) {
+          setAttachmentError(`Unsupported file type: ${f.name}`);
+          continue;
+        }
+        if (f.size === 0 || f.size > MAX_FILE_BYTES) {
+          setAttachmentError(`File "${f.name}" must be between 1 B and 10 MB`);
+          continue;
+        }
+        if (totalBytes + f.size > MAX_TOTAL_BYTES) {
+          setAttachmentError('Total attachments cannot exceed 25 MB');
+          continue;
+        }
+        const isDup = next.some(
+          (a) => a.file && a.name === f.name && a.size === f.size && a.file.lastModified === f.lastModified
+        );
+        if (isDup) continue;
+
+        const kind = _IMAGE_EXTS.has(ext) ? 'image' : ext === '.pdf' ? 'pdf' : 'text';
+        const previewUrl = kind === 'image' ? URL.createObjectURL(f) : null;
+        totalBytes += f.size;
+        next.push({
+          id: `att-local-${Date.now()}-${Math.random().toString(36).slice(2, 8)}`,
+          file: f,
+          label: f.name,
+          name: f.name,
+          mimeType: f.type || '',
+          size: f.size,
+          kind,
+          previewUrl
+        });
+      }
+      return next;
+    });
+  };
+
   const removeAttachment = (id) => {
-    setAttachments((prev) => prev.filter((a) => a.id !== id));
+    setAttachmentError(null);
+    setAttachments((prev) => {
+      const target = prev.find((a) => a.id === id);
+      if (target?.previewUrl) URL.revokeObjectURL(target.previewUrl);
+      return prev.filter((a) => a.id !== id);
+    });
   };
 
   const triggerSubmit = async () => {
@@ -116,13 +194,21 @@ export function Composer({
     if (!trimmed && attachments.length === 0) return;
 
     const currentAttachments = [...attachments];
-    setPrompt('');
-    setAttachments([]);
+    setAttachmentError(null);
     setTriggerType(null);
     setIsSubmitting(true);
 
     try {
-      await onSubmit?.({ text: trimmed, attachments: currentAttachments });
+      const ok = await onSubmit?.({ text: trimmed, attachments: currentAttachments });
+      if (ok !== false) {
+        setPrompt('');
+        currentAttachments.forEach((a) => {
+          if (a.previewUrl) URL.revokeObjectURL(a.previewUrl);
+        });
+        setAttachments([]);
+      }
+    } catch {
+      // Preserve prompt and attachments for retry
     } finally {
       setIsSubmitting(false);
     }
@@ -136,8 +222,7 @@ export function Composer({
   const handleDrop = (e) => {
     e.preventDefault();
     setIsDraggingOver(false);
-    const files = Array.from(e.dataTransfer?.files || []);
-    files.forEach((f) => addAttachment(f.name, 'file'));
+    addFiles(e.dataTransfer?.files);
   };
 
   return (
@@ -147,6 +232,8 @@ export function Composer({
         handlePromptChange,
         attachments,
         addAttachment,
+        addFiles,
+        attachmentError,
         removeAttachment,
         isSubmitting,
         triggerSubmit,
@@ -197,25 +284,58 @@ export function Composer({
 }
 
 export function ComposerAttachments() {
-  const { attachments, removeAttachment, darkMode } = useContext(ComposerContext);
-  if (!attachments || attachments.length === 0) return null;
+  const { attachments, removeAttachment, attachmentError, darkMode } = useContext(ComposerContext);
+  if ((!attachments || attachments.length === 0) && !attachmentError) return null;
 
   return (
-    <div className="flex items-center gap-1.5 px-3 pt-2.5 overflow-x-auto no-scrollbar">
-      {attachments.map((att) => (
-        <span
-          key={att.id}
-          className={`inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full text-xs font-medium shrink-0 border ${
-            darkMode ? 'bg-[#26262a] border-[#34343a] text-zinc-200' : 'bg-zinc-100 border-zinc-200 text-zinc-800'
-          }`}
-        >
-          {att.kind === 'url' ? <Link2 className="w-3 h-3 text-[#5b9cf6]" /> : <FileCode className="w-3 h-3 text-emerald-400" />}
-          <span className="max-w-[160px] truncate">{att.label}</span>
-          <button type="button" onClick={() => removeAttachment(att.id)} aria-label={`Remove ${att.label}`} className="text-zinc-400 hover:text-white ml-0.5">
-            <X className="w-3 h-3" />
-          </button>
-        </span>
-      ))}
+    <div className="px-3 pt-2.5 space-y-1.5">
+      {attachmentError && (
+        <div className="text-[11px] text-rose-400">{attachmentError}</div>
+      )}
+      {attachments && attachments.length > 0 && (
+        <div className="flex flex-wrap items-center gap-2">
+          {attachments.map((att) =>
+            att.kind === 'image' && att.previewUrl ? (
+              <div
+                key={att.id}
+                className={`relative group rounded-lg overflow-hidden border shrink-0 ${
+                  darkMode ? 'border-[#34343a] bg-[#26262a]' : 'border-zinc-200 bg-zinc-100'
+                }`}
+              >
+                <img
+                  src={att.previewUrl}
+                  alt={att.name || att.label}
+                  className="w-12 h-12 object-cover block"
+                />
+                <button
+                  type="button"
+                  onClick={() => removeAttachment(att.id)}
+                  aria-label={`Remove ${att.name || att.label}`}
+                  className="absolute top-0.5 right-0.5 w-4 h-4 rounded-full bg-black/70 text-zinc-200 hover:text-white flex items-center justify-center"
+                >
+                  <X className="w-2.5 h-2.5" />
+                </button>
+              </div>
+            ) : (
+              <span
+                key={att.id}
+                className={`inline-flex items-center gap-1.5 px-2.5 py-1 rounded-lg text-xs font-medium shrink-0 border ${
+                  darkMode ? 'bg-[#26262a] border-[#34343a] text-zinc-200' : 'bg-zinc-100 border-zinc-200 text-zinc-800'
+                }`}
+              >
+                {att.kind === 'url' ? <Link2 className="w-3 h-3 text-[#5b9cf6]" /> : <FileCode className="w-3 h-3 text-emerald-400" />}
+                <span className="max-w-[140px] truncate">{att.name || att.label}</span>
+                {att.size ? (
+                  <span className="text-[10px] text-zinc-400">{formatBytes(att.size)}</span>
+                ) : null}
+                <button type="button" onClick={() => removeAttachment(att.id)} aria-label={`Remove ${att.name || att.label}`} className="text-zinc-400 hover:text-white ml-0.5">
+                  <X className="w-3 h-3" />
+                </button>
+              </span>
+            )
+          )}
+        </div>
+      )}
     </div>
   );
 }
@@ -341,7 +461,7 @@ export function ComposerTriggerMenu() {
 }
 
 export function ComposerAttach() {
-  const { addAttachment, darkMode } = useContext(ComposerContext);
+  const { addFiles, darkMode } = useContext(ComposerContext);
   const [open, setOpen] = useState(false);
   const [modelSearch, setModelSearch] = useState('');
   const containerRef = useRef(null);
@@ -362,9 +482,10 @@ export function ComposerAttach() {
         ref={fileInputRef}
         type="file"
         multiple
+        accept={_ACCEPT_ATTR}
         className="hidden"
         onChange={(e) => {
-          Array.from(e.target.files || []).forEach((f) => addAttachment(f.name, 'file'));
+          addFiles(e.target.files);
           e.target.value = '';
           setOpen(false);
         }}

@@ -19,7 +19,7 @@ from zyrax.core.coordinator import Coordinator
 from zyrax.browser.monitor import BrowserMonitor
 from zyrax.config.settings import AppSettingsStore
 from zyrax.observability import get_observability_worker
-from zyrax.api.routers import agent, browser, health, memory, pi_settings, sessions, settings, system
+from zyrax.api.routers import agent, attachments, browser, health, memory, pi_settings, sessions, settings, system
 
 
 class _UvicornAccessErrorFilter(logging.Filter):
@@ -107,6 +107,7 @@ def create_app() -> FastAPI:
     application.include_router(pi_settings.router)
     application.include_router(memory.router)
     application.include_router(browser.router)
+    application.include_router(attachments.router)
 
     return application
 

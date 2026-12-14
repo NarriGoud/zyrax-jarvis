@@ -201,7 +201,7 @@ export function usePiAgentRuntime({ baseUrl = 'http://127.0.0.1:8787' } = {}) {
           body: JSON.stringify({
             sessionId,
             prompt,
-            attachments: attachments.map((a) => a.label),
+            attachments: attachments.map((a) => (typeof a === 'string' ? a : a?.id || a?.label)).filter(Boolean),
             model: model?.id,
             effort,
             approvalMode

@@ -8,6 +8,7 @@ not agent reasoning.
 from __future__ import annotations
 
 import os
+import shutil
 import threading
 import uuid
 from typing import Dict, Optional
@@ -167,6 +168,12 @@ class Coordinator:
                         os.remove(os.path.join(self.session_dir, fname))
                     except OSError:
                         pass
+        if session_id and ".." not in session_id and "/" not in session_id and "\\" not in session_id:
+            uploads_root = os.path.abspath(os.path.join(os.path.dirname(self.session_dir), "uploads"))
+            uploads_dir = os.path.abspath(os.path.join(uploads_root, session_id))
+            if os.path.commonpath([uploads_root, uploads_dir]) == uploads_root and uploads_dir != uploads_root:
+                if os.path.isdir(uploads_dir):
+                    shutil.rmtree(uploads_dir, ignore_errors=True)
         return removed
 
     def list_sessions(self) -> Dict[str, str]:
