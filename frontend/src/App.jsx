@@ -1,6 +1,7 @@
 import React, { useState, useEffect, useRef } from 'react';
 import {
   Activity,
+  ArrowDown,
   BookOpen,
   Check,
   CheckCircle2,
@@ -274,6 +275,10 @@ export default function App() {
 
   const streamIntervalRef = useRef(null);
   const messagesEndRef = useRef(null);
+  const scrollContainerRef = useRef(null);
+  const isNearBottomRef = useRef(true);
+  const lastScrollTopRef = useRef(0);
+  const [showScrollToBottom, setShowScrollToBottom] = useState(false);
 
   const activeSession = sessions.find((s) => s.id === activeSessionId) || sessions[0];
   const availableModels = piModels.length > 0 ? piModels : [selectedModel];
@@ -342,11 +347,49 @@ export default function App() {
     document.getElementById(`msg-${focusedMatchMessageId}`)?.scrollIntoView({ behavior: 'smooth', block: 'center' });
   }, [focusedMatchMessageId, activeMatchIdx]);
 
-  useEffect(() => {
-    if (!inChatSearchQuery) {
-      messagesEndRef.current?.scrollIntoView({ behavior: 'smooth' });
+  const handleMessagesScroll = () => {
+    const el = scrollContainerRef.current;
+    if (!el) return;
+    const distanceFromBottom = el.scrollHeight - el.scrollTop - el.clientHeight;
+    const nearBottom = distanceFromBottom <= 80;
+    if (el.scrollTop < lastScrollTopRef.current && !nearBottom) {
+      isNearBottomRef.current = false;
+    } else if (nearBottom) {
+      isNearBottomRef.current = true;
     }
-  }, [activeSession?.messages?.length, inChatSearchQuery]);
+    lastScrollTopRef.current = el.scrollTop;
+    setShowScrollToBottom(!isNearBottomRef.current);
+  };
+
+  const scrollToBottom = (behavior = 'smooth') => {
+    isNearBottomRef.current = true;
+    setShowScrollToBottom(false);
+    messagesEndRef.current?.scrollIntoView({ behavior });
+  };
+
+  useEffect(() => {
+    isNearBottomRef.current = true;
+    setShowScrollToBottom(false);
+    lastScrollTopRef.current = 0;
+    if (!inChatSearchQuery) {
+      messagesEndRef.current?.scrollIntoView({ behavior: 'auto' });
+    }
+  }, [activeSessionId]);
+
+  const activeMessages = activeSession?.messages || [];
+  const lastMessage = activeMessages[activeMessages.length - 1];
+
+  useEffect(() => {
+    if (inChatSearchQuery || !isNearBottomRef.current) return;
+    messagesEndRef.current?.scrollIntoView({ behavior: 'auto' });
+  }, [
+    activeMessages.length,
+    lastMessage?.content?.length,
+    lastMessage?.thoughts?.length,
+    lastMessage?.toolCalls?.length,
+    lastMessage?.isStreaming,
+    inChatSearchQuery,
+  ]);
 
   const getGreeting = () => {
     const hr = new Date().getHours();
@@ -1383,7 +1426,12 @@ export default function App() {
           </div>
         ) : (
           <>
-            <div style={{ scrollbarGutter: 'stable' }} className="flex-1 overflow-y-auto px-3 sm:px-6 py-4 sm:py-6">
+            <div
+              ref={scrollContainerRef}
+              onScroll={handleMessagesScroll}
+              style={{ scrollbarGutter: 'stable' }}
+              className="flex-1 overflow-y-auto px-3 sm:px-6 py-4 sm:py-6"
+            >
               <div className={`w-full ${maxChatWidth} mx-auto space-y-5`}>
                 {(activeSession?.messages || []).map((msg) => {
                   const isUser = msg.role === 'user';
@@ -1529,7 +1577,24 @@ export default function App() {
               </div>
             </div>
 
-            <div className="px-3 sm:px-6 pb-3 sm:pb-4 pt-1 shrink-0">
+            <div className="relative px-3 sm:px-6 pb-3 sm:pb-4 pt-1 shrink-0">
+              {showScrollToBottom && (
+                <div className="pointer-events-none absolute -top-11 left-0 right-0 flex justify-center z-20">
+                  <button
+                    type="button"
+                    onClick={() => scrollToBottom('smooth')}
+                    aria-label="Scroll to bottom"
+                    title="Scroll to bottom"
+                    className={`pointer-events-auto inline-flex items-center justify-center w-8 h-8 rounded-full border shadow-md transition-all ${
+                      darkMode
+                        ? 'bg-[#1f1f24]/95 border-[#32323a] text-zinc-200 hover:bg-[#2a2a32] hover:text-white'
+                        : 'bg-white/95 border-zinc-200 text-zinc-700 hover:bg-zinc-50 hover:text-zinc-900'
+                    }`}
+                  >
+                    <ArrowDown className="w-4 h-4" />
+                  </button>
+                </div>
+              )}
               <div className={`w-full ${maxChatWidth} mx-auto`}>
                 <ActiveVoicePipelineBar
                   voiceStage={voiceStage}
