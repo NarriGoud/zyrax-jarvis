@@ -99,7 +99,7 @@ class PiBoundaryProcessor(FrameProcessor):
     async def _handle_stop(self, direction: FrameDirection) -> None:
         """Run native Pi cancellation without waiting for the active request task."""
         if self._session is None:
-            await self._emit_notice("[ZYRAX: Pi session is not available]", direction)
+            await self._emit_notice(text, direction)
             return
 
         if self._cancel_task is not None and not self._cancel_task.done():
@@ -258,7 +258,7 @@ class PiBoundaryProcessor(FrameProcessor):
         )
 
         if self._session is None:
-            await self._emit_notice("[ZYRAX: Pi session is not available]", direction)
+            await self._emit_notice(text, direction)
             return
 
         if _is_stop_command(text):

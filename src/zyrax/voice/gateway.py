@@ -12,6 +12,7 @@ and TTS now forwards to Pi instead of echoing.
 
 from __future__ import annotations
 
+import argparse
 import asyncio
 import os
 import sys
@@ -38,12 +39,15 @@ def _default_model() -> str:
     return os.environ.get("ZYRAX_PI_MODEL", "gemini-2.5-flash")
 
 
-async def main():
+async def main(no_pi: bool = False):
     logger.remove()
     logger.add(sys.stderr, level="INFO")
 
     print("=" * 60)
-    print("   ZYRAX VOICE GATEWAY - PIPECAT + PI CODING AGENT")
+    if no_pi:
+        print("   ZYRAX VOICE GATEWAY - PIPECAT (NO-PI ECHO MODE)")
+    else:
+        print("   ZYRAX VOICE GATEWAY - PIPECAT + PI CODING AGENT")
     print("=" * 60)
 
     ensure_whisper_server()
@@ -52,12 +56,15 @@ async def main():
     model = _default_model()
     logger.info(
         "gateway_starting",
-        data={"event_type": "gateway_starting", "provider": provider, "model": model},
+        data={"event_type": "gateway_starting", "provider": provider, "model": model, "no_pi": no_pi},
     )
 
-    # ZYRAX Core: one persistent Pi session for the local voice gateway.
-    coordinator = Coordinator(provider=provider, model=model)
-    session = coordinator.create_session("voice-gateway", start_timeout=20.0)
+    # ZYRAX Core: one persistent Pi session for the local voice gateway (skipped in --no-pi mode).
+    coordinator = None
+    session = None
+    if not no_pi:
+        coordinator = Coordinator(provider=provider, model=model)
+        session = coordinator.create_session("voice-gateway", start_timeout=20.0)
 
     # Pipeline components, initialized before try so finally can shut them down
     # even if an early exception prevents build_pipeline from completing.
@@ -99,14 +106,16 @@ async def main():
             component="zyrax.voice.gateway",
             message="voice gateway shut down",
         )
-        try:
-            session.close(timeout=10.0)
-        except Exception as exc:  # pragma: no cover - best effort cleanup
-            logger.warning("session_close_failed", data={"event_type": "session_close_failed", "error": str(exc)})
-        try:
-            coordinator.shutdown(timeout=10.0)
-        except Exception as exc:  # pragma: no cover - best effort cleanup
-            logger.warning("coordinator_shutdown_failed", data={"event_type": "coordinator_shutdown_failed", "error": str(exc)})
+        if session is not None:
+            try:
+                session.close(timeout=10.0)
+            except Exception as exc:  # pragma: no cover - best effort cleanup
+                logger.warning("session_close_failed", data={"event_type": "session_close_failed", "error": str(exc)})
+        if coordinator is not None:
+            try:
+                coordinator.shutdown(timeout=10.0)
+            except Exception as exc:  # pragma: no cover - best effort cleanup
+                logger.warning("coordinator_shutdown_failed", data={"event_type": "coordinator_shutdown_failed", "error": str(exc)})
         stop_whisper_server()
         if pipeline is not None:
             shutdown_pipeline(pipeline, transport, piper_tts, whisper_stt)
@@ -114,8 +123,15 @@ async def main():
 
 
 if __name__ == "__main__":
+    parser = argparse.ArgumentParser(description="ZYRAX Voice Gateway")
+    parser.add_argument(
+        "--no-pi",
+        action="store_true",
+        help="Run mic -> Whisper STT -> Piper TTS without starting Pi.",
+    )
+    args = parser.parse_args()
     try:
-        asyncio.run(main())
+        asyncio.run(main(no_pi=args.no_pi))
     except KeyboardInterrupt:
         print("\nZYRAX voice gateway stopped.")
     finally:

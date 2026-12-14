@@ -16,7 +16,7 @@ import { ToolCallCard } from './ToolCallCard.jsx';
  * Groups Reasoning and ToolCallCard items for one assistant turn.
  */
 export function ChainOfThoughtGroup({ msg, darkMode = true }) {
-  const [isOpen, setIsOpen] = useState(true);
+  const [isOpen, setIsOpen] = useState(false);
 
   const hasThoughts = Array.isArray(msg?.thoughts) && msg.thoughts.length > 0;
   const hasTools = Array.isArray(msg?.toolCalls) && msg.toolCalls.length > 0;

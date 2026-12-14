@@ -151,16 +151,18 @@ export function ToolCallCard({ tool, darkMode = true }) {
                 </span>
                 <CopyButton text={outputText} darkMode={darkMode} />
               </div>
-              {typeof call.output === 'string' ? (
-                <div
-                  className="text-xs leading-relaxed text-zinc-200 [&_pre]:overflow-x-auto [&_code]:font-mono"
-                  dangerouslySetInnerHTML={{ __html: marked.parse(call.output, { breaks: true, gfm: true }) }}
-                />
-              ) : (
-                <pre className="text-[11px] font-mono overflow-x-auto whitespace-pre-wrap break-all text-zinc-300">
-                  {outputText}
-                </pre>
-              )}
+              <div className="max-h-[240px] overflow-y-auto pr-1">
+                {typeof call.output === 'string' ? (
+                  <div
+                    className="text-xs leading-relaxed text-zinc-200 break-words [&_pre]:overflow-x-auto [&_pre]:whitespace-pre-wrap [&_pre]:break-words [&_code]:font-mono"
+                    dangerouslySetInnerHTML={{ __html: marked.parse(call.output, { breaks: true, gfm: true }) }}
+                  />
+                ) : (
+                  <pre className="text-[11px] font-mono overflow-x-auto whitespace-pre-wrap break-all text-zinc-300">
+                    {outputText}
+                  </pre>
+                )}
+              </div>
             </div>
           )}
 
